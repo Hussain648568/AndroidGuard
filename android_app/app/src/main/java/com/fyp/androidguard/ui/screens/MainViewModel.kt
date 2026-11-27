@@ -13,12 +13,14 @@ import androidx.lifecycle.viewModelScope
 import com.fyp.androidguard.models.AnalysisReport
 import com.fyp.androidguard.models.AuditHistoryItem
 import com.fyp.androidguard.network.dynamic.DynamicAuditResult
+import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
 import com.fyp.androidguard.services.ActiveAnalysisJob
 import com.fyp.androidguard.services.AnalysisService
 import com.fyp.androidguard.services.AnalysisStateManager
 import com.fyp.androidguard.services.AuditHistoryManager
 import com.fyp.androidguard.services.DynamicAuditManager
 import com.fyp.androidguard.services.DynamicPacketStats
+import com.fyp.androidguard.utils.ReportExporter
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +51,9 @@ class MainViewModel : ViewModel() {
 
     private val _history = MutableStateFlow<List<AuditHistoryItem>>(emptyList())
     val history: StateFlow<List<AuditHistoryItem>> = _history
+
+    private val _dynamicHistory = MutableStateFlow<List<DynamicAuditSessionSummary>>(emptyList())
+    val dynamicHistory: StateFlow<List<DynamicAuditSessionSummary>> = _dynamicHistory
 
     private val _activeTab = MutableStateFlow(0) // 0 = Apps, 1 = Live Monitor, 2 = History
     val activeTab: StateFlow<Int> = _activeTab
@@ -94,7 +99,15 @@ class MainViewModel : ViewModel() {
                     DynamicAuditManager.registerStaticReport(item.packageName, report)
                 } catch (_: Exception) {}
             }
+            _dynamicHistory.value = AuditHistoryManager.getDynamicSessions(context)
         }
+    }
+
+    fun saveAndExportDynamicPdf(context: Context) {
+        val summary = DynamicAuditManager.buildSessionSummary() ?: return
+        AuditHistoryManager.saveDynamicSession(context, summary)
+        _dynamicHistory.value = AuditHistoryManager.getDynamicSessions(context)
+        ReportExporter.exportDynamicSessionPdf(context, summary)
     }
 
     fun openHistoryReport(item: AuditHistoryItem) {

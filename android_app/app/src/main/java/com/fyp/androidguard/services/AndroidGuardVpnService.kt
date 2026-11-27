@@ -586,7 +586,13 @@ class AndroidGuardVpnService : VpnService() {
     }
 
     private fun stopVpnMonitor() {
+        val wasMonitoring = DynamicAuditManager.isMonitoring.value
         DynamicAuditManager.stopSession()
+        if (wasMonitoring) {
+            DynamicAuditManager.buildSessionSummary()?.let { summary ->
+                AuditHistoryManager.saveDynamicSession(applicationContext, summary)
+            }
+        }
         monitorJob?.cancel()
         closeAllSessions()
         try { vpnInterface?.close() } catch (_: Exception) {}

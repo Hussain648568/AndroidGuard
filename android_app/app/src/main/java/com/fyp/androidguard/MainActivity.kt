@@ -68,6 +68,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fyp.androidguard.models.AuditHistoryItem
 import com.fyp.androidguard.models.LeakFinding
+import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
 import com.fyp.androidguard.services.ActiveAnalysisJob
 import com.fyp.androidguard.services.AnalysisStateManager
 import com.fyp.androidguard.services.AndroidGuardVpnService
@@ -156,6 +157,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsState()
     val activeJob by viewModel.activeJob.collectAsState()
     val historyList by viewModel.history.collectAsState()
+    val dynamicHistoryList by viewModel.dynamicHistory.collectAsState()
     val navigationTab by viewModel.activeTab.collectAsState()
 
     // Live VPN Monitoring States
@@ -277,7 +279,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                             viewModel.loadHistory(context)
                         },
                         icon = { Icon(Icons.Default.History, contentDescription = "History") },
-                        label = { Text("History (${historyList.size})") }
+                        label = { Text("History (${historyList.size + dynamicHistoryList.size})") }
                     )
                 }
             }
@@ -318,17 +320,28 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 domainByteStats = domainByteStats,
                                 onStopMonitoring = {
                                     AndroidGuardVpnService.stop(context)
+                                    viewModel.loadHistory(context)
                                 },
                                 onClearEvents = {
                                     DynamicAuditManager.clearSession()
                                 },
                                 onGoToAppsTab = {
                                     viewModel.setActiveTab(0)
+                                },
+                                onExportPdf = {
+                                    viewModel.saveAndExportDynamicPdf(context)
                                 }
                             )
                             else -> AnalysisHistoryScreen(
                                 history = historyList,
-                                onOpenReport = { item -> viewModel.openHistoryReport(item) }
+                                dynamicHistory = dynamicHistoryList,
+                                onOpenReport = { item -> viewModel.openHistoryReport(item) },
+                                onExportDynamicPdf = { session ->
+                                    ReportExporter.exportDynamicSessionPdf(context, session)
+                                },
+                                onShareDynamicText = { session ->
+                                    ReportExporter.shareDynamicSessionText(context, session)
+                                }
                             )
                         }
                     }
@@ -693,9 +706,12 @@ fun AppListScreen(
 @Composable
 fun AnalysisHistoryScreen(
     history: List<AuditHistoryItem>,
-    onOpenReport: (AuditHistoryItem) -> Unit
+    dynamicHistory: List<DynamicAuditSessionSummary> = emptyList(),
+    onOpenReport: (AuditHistoryItem) -> Unit,
+    onExportDynamicPdf: (DynamicAuditSessionSummary) -> Unit = {},
+    onShareDynamicText: (DynamicAuditSessionSummary) -> Unit = {}
 ) {
-    if (history.isEmpty()) {
+    if (history.isEmpty() && dynamicHistory.isEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -717,7 +733,7 @@ fun AnalysisHistoryScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "Completed security analyses are automatically saved here for instant offline inspection.",
+                "Completed static scans and live VPN network audits are saved here for offline inspection and PDF export.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -733,15 +749,122 @@ fun AnalysisHistoryScreen(
                 .fillMaxSize()
                 .verticalScrollbar(listState)
         ) {
-            item {
-                Text(
-                    text = "Analysis History (${history.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+            if (dynamicHistory.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Live Network Audits (${dynamicHistory.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+                itemsIndexed(dynamicHistory) { _, session ->
+                    val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(session.timestampMs))
+                    val hasAlerts = session.criticalAlertsCount > 0 || session.verifiedExfiltrationCount > 0
+                    val hasStatic = history.any { it.packageName == session.packageName }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (hasAlerts) Color(0xFFFFEBEE) else Color(0xFFE3F2FD)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.NetworkCheck,
+                                        contentDescription = null,
+                                        tint = if (hasAlerts) Color(0xFFD32F2F) else Color(0xFF1565C0),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = session.appName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (hasStatic) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFF1565C0).copy(alpha = 0.15f)
+                                            ) {
+                                                Text(
+                                                    text = "HYBRID",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF1565C0),
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "${session.flows.size} Endpoints • ${session.trackerCount} Trackers • ${session.criticalAlertsCount} Critical",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (hasAlerts) Color(0xFFD32F2F) else Color(0xFF1565C0),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "$dateStr • ${session.totalPackets} packets",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onExportDynamicPdf(session) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (hasStatic) "Unified PDF" else "Export PDF", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { onShareDynamicText(session) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Share", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            itemsIndexed(history) { _, item ->
+
+            if (history.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Static Analysis History (${history.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                    )
+                }
+                itemsIndexed(history) { _, item ->
                 val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(item.timestamp))
                 val isCritical = item.definitiveLeaksCount > 0
 
@@ -802,6 +925,7 @@ fun AnalysisHistoryScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

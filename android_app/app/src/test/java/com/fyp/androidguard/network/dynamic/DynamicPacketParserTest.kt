@@ -1,5 +1,6 @@
 package com.fyp.androidguard.network.dynamic
 
+import com.fyp.androidguard.services.DynamicAuditManager
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -207,5 +208,52 @@ class DynamicPacketParserTest {
         assertEquals(DynamicThreatLevel.MEDIUM, taintedRes.threatLevel)
         assertTrue(taintedRes.isVerifiedExfiltration)
         assertEquals("LocationManager.getLastKnownLocation()", taintedRes.correlatedStaticSource)
+    }
+
+    @Test
+    fun testDynamicAuditSessionSummaryAggregation() {
+        DynamicAuditManager.startSession("com.test.demo", "Demo App")
+        val matcher = ThreatIntelligenceMatcher()
+
+        val p1 = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "1.1.1.1",
+            srcPort = 40010,
+            dstPort = 443,
+            rawLength = 120,
+            payloadLength = 80,
+            domain = "graph.facebook.com",
+            sni = "graph.facebook.com"
+        )
+        val p2 = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "2.2.2.2",
+            srcPort = 40011,
+            dstPort = 443,
+            rawLength = 120,
+            payloadLength = 80,
+            domain = "exfil.webhook.site",
+            sni = "exfil.webhook.site"
+        )
+
+        DynamicAuditManager.recordEvent(matcher.evaluatePacket(p1))
+        DynamicAuditManager.recordEvent(matcher.evaluatePacket(p2))
+        DynamicAuditManager.recordFlowBytes("graph.facebook.com", 500L, 1200L)
+        DynamicAuditManager.recordFlowBytes("exfil.webhook.site", 2048L, 256L)
+        DynamicAuditManager.stopSession()
+
+        val summary = DynamicAuditManager.buildSessionSummary()
+        assertNotNull(summary)
+        assertEquals("Demo App", summary?.appName)
+        assertEquals(2, summary?.totalPackets)
+        assertEquals(1, summary?.trackerCount)
+        assertEquals(1, summary?.criticalAlertsCount)
+        assertEquals(2548L, summary?.totalBytesSent)
+        assertEquals(1456L, summary?.totalBytesReceived)
+        assertEquals(2, summary?.flows?.size)
+        // Highest threat (CRITICAL) sorts first
+        assertEquals("exfil.webhook.site", summary?.flows?.first()?.domain)
     }
 }

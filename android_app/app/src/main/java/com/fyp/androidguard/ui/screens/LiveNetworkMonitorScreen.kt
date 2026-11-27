@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
@@ -52,7 +53,8 @@ fun LiveNetworkMonitorScreen(
     domainByteStats: Map<String, Pair<Long, Long>> = emptyMap(),
     onStopMonitoring: () -> Unit,
     onClearEvents: () -> Unit,
-    onGoToAppsTab: () -> Unit
+    onGoToAppsTab: () -> Unit,
+    onExportPdf: () -> Unit = {}
 ) {
     var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "CRITICAL", "TRACKERS"
     val filteredEvents = remember(events, selectedFilter) {
@@ -220,13 +222,23 @@ fun LiveNetworkMonitorScreen(
                 fontWeight = FontWeight.Bold
             )
             if (events.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearEvents,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Clear", fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onExportPdf,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = onClearEvents,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Clear", fontSize = 12.sp)
+                    }
                 }
             }
         }

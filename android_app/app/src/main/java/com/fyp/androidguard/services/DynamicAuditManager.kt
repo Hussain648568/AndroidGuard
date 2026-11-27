@@ -2,6 +2,8 @@ package com.fyp.androidguard.services
 
 import com.fyp.androidguard.models.AnalysisReport
 import com.fyp.androidguard.network.dynamic.DynamicAuditResult
+import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
+import com.fyp.androidguard.network.dynamic.DynamicFlowSummary
 import com.fyp.androidguard.network.dynamic.DynamicProtocolType
 import com.fyp.androidguard.network.dynamic.DynamicThreatClassification
 import com.fyp.androidguard.network.dynamic.DynamicThreatLevel
@@ -45,13 +47,15 @@ object DynamicAuditManager {
     val domainByteStats: StateFlow<Map<String, Pair<Long, Long>>> = _domainByteStats
     @Volatile private var lastByteEmitMs = 0L
 
-    // Package -> List of static taint source descriptions
+    // Package -> List of static taint source descriptions & full report
     private val staticSourcesCache = ConcurrentHashMap<String, List<String>>()
+    private val staticReportCache = ConcurrentHashMap<String, AnalysisReport>()
 
     // First-party domain hints derived from packageName (e.g., com.whatsapp -> whatsapp.com)
     private val firstPartyHints = mutableListOf<String>()
 
     fun registerStaticReport(packageName: String, report: AnalysisReport) {
+        staticReportCache[packageName] = report
         val sources = report.findings.mapNotNull { finding ->
             val src = finding.source ?: return@mapNotNull null
             val cat = src.category ?: "Sensitive Data"
@@ -61,6 +65,11 @@ object DynamicAuditManager {
         if (sources.isNotEmpty()) {
             staticSourcesCache[packageName] = sources
         }
+    }
+
+    fun getStaticReportForPackage(packageName: String?): AnalysisReport? {
+        if (packageName == null) return null
+        return staticReportCache[packageName]
     }
 
     fun getStaticSourcesForPackage(packageName: String?): List<String> {
@@ -157,5 +166,65 @@ object DynamicAuditManager {
                 _capturedEvents.value = updated
             }
         }
+    }
+
+    fun buildSessionSummary(): DynamicAuditSessionSummary? {
+        val pkg = _targetPackageName.value ?: return null
+        val appName = _targetAppName.value ?: pkg
+        val currentStats = _stats.value
+        val events = _capturedEvents.value
+        val byteSnap = _domainByteStats.value
+
+        val totalSent = byteSnap.values.sumOf { it.first }
+        val totalRecv = byteSnap.values.sumOf { it.second }
+
+        // Deduplicate by domain+classification so report summarizes unique external endpoints cleanly
+        val distinctFlows = events
+            .distinctBy { "${(it.domain ?: it.packet.dstIp).lowercase()}_${it.classification.name}" }
+            .sortedWith(
+                compareByDescending<DynamicAuditResult> { it.isVerifiedExfiltration }
+                    .thenBy {
+                        when (it.threatLevel) {
+                            DynamicThreatLevel.CRITICAL -> 0
+                            DynamicThreatLevel.HIGH -> 1
+                            DynamicThreatLevel.MEDIUM -> 2
+                            DynamicThreatLevel.LOW -> 3
+                            DynamicThreatLevel.BENIGN -> 4
+                        }
+                    }
+            )
+            .map { ev ->
+                val dom = ev.domain ?: ev.packet.dstIp
+                val bytes = byteSnap[dom.lowercase()]
+                DynamicFlowSummary(
+                    domain = dom,
+                    classification = ev.classification.name,
+                    threatLevel = ev.threatLevel.name,
+                    category = ev.category ?: "Network",
+                    entity = ev.entity ?: "Third Party",
+                    protocol = ev.packet.protocol.name,
+                    dstPort = ev.packet.dstPort,
+                    bytesSent = bytes?.first ?: ev.bytesSent,
+                    bytesReceived = bytes?.second ?: ev.bytesReceived,
+                    isVerifiedExfiltration = ev.isVerifiedExfiltration,
+                    correlatedStaticSource = ev.correlatedStaticSource,
+                    reason = ev.reason,
+                    timestampMs = ev.packet.timestampMs
+                )
+            }
+
+        return DynamicAuditSessionSummary(
+            appName = appName,
+            packageName = pkg,
+            timestampMs = System.currentTimeMillis(),
+            totalPackets = currentStats.totalPackets,
+            dnsTlsCount = currentStats.dnsQueries + currentStats.tlsConnections,
+            trackerCount = currentStats.trackerCount,
+            criticalAlertsCount = currentStats.criticalAlerts,
+            verifiedExfiltrationCount = currentStats.verifiedExfiltrationCount,
+            totalBytesSent = totalSent,
+            totalBytesReceived = totalRecv,
+            flows = distinctFlows
+        )
     }
 }

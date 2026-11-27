@@ -9,6 +9,9 @@ import android.graphics.pdf.PdfDocument
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.fyp.androidguard.models.AnalysisReport
+import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
+import com.fyp.androidguard.services.AuditHistoryManager
+import com.fyp.androidguard.services.DynamicAuditManager
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -17,12 +20,19 @@ import java.util.Locale
 
 object ReportExporter {
 
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        return String.format(Locale.US, "%.2f MB", kb / 1024.0)
+    }
+
     fun shareReportText(context: Context, appName: String, report: AnalysisReport) {
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         val engine = report.engine ?: "Static Analysis"
 
         val sb = StringBuilder()
-        sb.appendLine("🛡️ ANDROIDGUARD ANALYSIS REPORT")
+        sb.appendLine("ANDROIDGUARD ANALYSIS REPORT")
         sb.appendLine("=========================================")
         sb.appendLine("Application: $appName")
         sb.appendLine("Analysis Date: $dateStr")
@@ -30,11 +40,11 @@ object ReportExporter {
         sb.appendLine("SHA-256 Fingerprint: ${report.sha256 ?: "N/A"}")
         sb.appendLine("Definitive Leaks Detected: ${report.definitive_leaks_count}")
         sb.appendLine()
-        sb.appendLine("🚨 KEY LEAK FINDINGS (${report.findings.size} Total):")
+        sb.appendLine("KEY STATIC LEAK FINDINGS (${report.findings.size} Total):")
         sb.appendLine("-----------------------------------------")
 
         report.findings.take(15).forEachIndexed { index, leak ->
-            sb.appendLine("[$index] Confidence: ${leak.confidence ?: "CONFIRMED"}")
+            sb.appendLine("[#$index] Confidence: ${leak.confidence ?: "CONFIRMED"}")
             sb.appendLine("  SOURCE: ${leak.source?.target_signature ?: leak.source?.method ?: "N/A"}")
             sb.appendLine("  SINK:   ${leak.sink?.target_signature ?: leak.sink?.method ?: "N/A"}")
             val loc = leak.source?.className ?: leak.sink?.className ?: ""
@@ -52,116 +62,269 @@ object ReportExporter {
             putExtra(Intent.EXTRA_SUBJECT, "Security Audit: $appName")
             putExtra(Intent.EXTRA_TEXT, sb.toString())
         }
-        val chooser = Intent.createChooser(intent, "Share Security Audit Report via")
-        context.startActivity(chooser)
+        context.startActivity(Intent.createChooser(intent, "Share Security Audit Report via"))
+    }
+
+    fun shareDynamicSessionText(context: Context, session: DynamicAuditSessionSummary) {
+        val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(session.timestampMs))
+        val sb = StringBuilder()
+        sb.appendLine("ANDROIDGUARD LIVE NETWORK AUDIT")
+        sb.appendLine("=========================================")
+        sb.appendLine("Application: ${session.appName} (${session.packageName})")
+        sb.appendLine("Session Date: $dateStr")
+        sb.appendLine("Total Packets: ${session.totalPackets} | DNS/TLS: ${session.dnsTlsCount}")
+        sb.appendLine("Trackers: ${session.trackerCount} | Critical/Leaks: ${session.criticalAlertsCount} | Verified Exfil: ${session.verifiedExfiltrationCount}")
+        sb.appendLine("Traffic Volume: Sent ${formatBytes(session.totalBytesSent)} / Recv ${formatBytes(session.totalBytesReceived)}")
+        sb.appendLine()
+        sb.appendLine("INTERCEPTED ENDPOINTS (${session.flows.size} Unique):")
+        sb.appendLine("-----------------------------------------")
+
+        session.flows.take(20).forEach { flow ->
+            val verifiedTag = if (flow.isVerifiedExfiltration) " [VERIFIED EXFILTRATION]" else ""
+            sb.appendLine("[${flow.threatLevel}]$verifiedTag ${flow.domain} (${flow.protocol}:${flow.dstPort})")
+            sb.appendLine("  Entity: ${flow.entity} (${flow.category}) | Sent ${formatBytes(flow.bytesSent)} / Recv ${formatBytes(flow.bytesReceived)}")
+            if (!flow.correlatedStaticSource.isNullOrBlank()) {
+                sb.appendLine("  Static Taint Link: ${flow.correlatedStaticSource}")
+            }
+            sb.appendLine()
+        }
+
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Live Network Audit: ${session.appName}")
+            putExtra(Intent.EXTRA_TEXT, sb.toString())
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Live Network Report via"))
     }
 
     fun exportAndSharePdf(context: Context, appName: String, report: AnalysisReport) {
+        // Attempt to find any matching Dynamic Network Session for unified reporting
+        val dynamicMatch = AuditHistoryManager.getDynamicSessions(context).firstOrNull {
+            it.appName.equals(appName, ignoreCase = true)
+        }
+        exportUnifiedPdf(
+            context = context,
+            appName = appName,
+            packageName = dynamicMatch?.packageName,
+            staticReport = report,
+            dynamicSession = dynamicMatch
+        )
+    }
+
+    fun exportDynamicSessionPdf(
+        context: Context,
+        session: DynamicAuditSessionSummary,
+        linkedStaticReport: AnalysisReport? = null
+    ) {
+        val staticReport = linkedStaticReport ?: DynamicAuditManager.getStaticReportForPackage(session.packageName)
+        exportUnifiedPdf(
+            context = context,
+            appName = session.appName,
+            packageName = session.packageName,
+            staticReport = staticReport,
+            dynamicSession = session
+        )
+    }
+
+    fun exportUnifiedPdf(
+        context: Context,
+        appName: String,
+        packageName: String?,
+        staticReport: AnalysisReport?,
+        dynamicSession: DynamicAuditSessionSummary?
+    ) {
         val pdfDocument = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // Standard A4 (595 x 842 pt)
-        val page = pdfDocument.startPage(pageInfo)
-        val canvas = page.canvas
 
         val titlePaint = Paint().apply {
             color = Color.rgb(13, 27, 42)
-            textSize = 20f
+            textSize = 18f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
-
         val subtitlePaint = Paint().apply {
             color = Color.rgb(65, 90, 119)
-            textSize = 11f
+            textSize = 10f
             typeface = Typeface.DEFAULT
             isAntiAlias = true
         }
-
         val headerPaint = Paint().apply {
             color = Color.rgb(27, 38, 59)
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
-
         val textPaint = Paint().apply {
             color = Color.rgb(33, 33, 33)
-            textSize = 10f
+            textSize = 9.5f
             typeface = Typeface.DEFAULT
             isAntiAlias = true
         }
-
         val boldPaint = Paint().apply {
             color = Color.rgb(33, 33, 33)
-            textSize = 10f
+            textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
+        }
+        val linePaint = Paint().apply {
+            color = Color.rgb(215, 220, 228)
+            strokeWidth = 1.2f
+        }
+
+        var pageNumber = 1
+        var page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+        var canvas = page.canvas
+        var y = 42f
+
+        fun ensureSpace(neededHeight: Float) {
+            if (y + neededHeight > 785f) {
+                canvas.drawLine(36f, 795f, 559f, 795f, linePaint)
+                canvas.drawText("AndroidGuard Privacy Auditing Ecosystem — Page $pageNumber", 36f, 812f, subtitlePaint)
+                pdfDocument.finishPage(page)
+                pageNumber++
+                page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+                canvas = page.canvas
+                y = 42f
+            }
         }
 
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
-
-        var y = 45f
+        val auditScope = when {
+            staticReport != null && dynamicSession != null -> "Unified Hybrid Audit (Static Bytecode + Live Non-Root VPN Telemetry)"
+            dynamicSession != null -> "On-Device Dynamic Network Audit (Non-Root VpnService)"
+            else -> "Multi-Tier Static Taint Analysis (FlowDroid / Smali AST)"
+        }
 
         // Document Header
-        canvas.drawText("🛡️ ANDROIDGUARD ANALYSIS REPORT", 36f, y, titlePaint)
+        canvas.drawText("ANDROIDGUARD SECURITY AUDIT DOSSIER", 36f, y, titlePaint)
+        y += 16f
+        canvas.drawText("$auditScope | Generated: $dateStr", 36f, y, subtitlePaint)
         y += 18f
-        canvas.drawText("Automated Multi-Tier Static Analysis | Generated on: $dateStr", 36f, y, subtitlePaint)
-        y += 24f
-
-        // Divider
-        val linePaint = Paint().apply {
-            color = Color.rgb(224, 224, 224)
-            strokeWidth = 1.5f
-        }
         canvas.drawLine(36f, y, 559f, y, linePaint)
-        y += 22f
+        y += 18f
 
-        // Summary Box
-        val boxPaint = Paint().apply {
-            color = if (report.definitive_leaks_count > 0) Color.rgb(255, 235, 238) else Color.rgb(232, 245, 233)
+        // Target Box
+        val targetBoxPaint = Paint().apply {
+            color = Color.rgb(240, 245, 250)
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(36f, y, 559f, y + 85f, 8f, 8f, boxPaint)
+        canvas.drawRoundRect(36f, y, 559f, y + 54f, 6f, 6f, targetBoxPaint)
+        canvas.drawText("TARGET APPLICATION: $appName", 48f, y + 20f, headerPaint)
+        val pkgLine = "Package: ${packageName ?: "Detected APK"} | SHA-256: ${staticReport?.sha256?.take(32) ?: "On-Device Live Session"}"
+        canvas.drawText(pkgLine.take(86), 48f, y + 38f, textPaint)
+        y += 70f
 
-        canvas.drawText("TARGET APPLICATION: $appName", 50f, y + 24f, headerPaint)
-        canvas.drawText("Analysis Engine: ${report.engine ?: "Static Analysis"}", 50f, y + 42f, textPaint)
-        canvas.drawText("SHA-256: ${report.sha256?.take(36) ?: "N/A"}...", 50f, y + 58f, textPaint)
+        // Section 1: Dynamic Network Summary (if present)
+        if (dynamicSession != null) {
+            ensureSpace(115f)
+            val dynBoxColor = if (dynamicSession.criticalAlertsCount > 0 || dynamicSession.verifiedExfiltrationCount > 0)
+                Color.rgb(255, 235, 238) else Color.rgb(232, 245, 233)
+            val dynBoxPaint = Paint().apply {
+                color = dynBoxColor
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(36f, y, 559f, y + 84f, 6f, 6f, dynBoxPaint)
 
-        val leakStatusColor = if (report.definitive_leaks_count > 0) Color.rgb(211, 47, 47) else Color.rgb(46, 125, 50)
-        val leakStatusPaint = Paint().apply {
-            color = leakStatusColor
-            textSize = 14f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            canvas.drawText("LIVE NETWORK TELEMETRY SUMMARY (NON-ROOT VPN)", 48f, y + 20f, headerPaint)
+            canvas.drawText(
+                "Packets: ${dynamicSession.totalPackets}   |   DNS/TLS Handshakes: ${dynamicSession.dnsTlsCount}   |   Volume: Sent ${formatBytes(dynamicSession.totalBytesSent)} / Recv ${formatBytes(dynamicSession.totalBytesReceived)}",
+                48f, y + 38f, textPaint
+            )
+            canvas.drawText(
+                "Commercial Trackers: ${dynamicSession.trackerCount}   |   Critical/Leak Alerts: ${dynamicSession.criticalAlertsCount}   |   Verified Exfiltrations: ${dynamicSession.verifiedExfiltrationCount}",
+                48f, y + 54f, boldPaint
+            )
+            val statusPaint = Paint().apply {
+                color = if (dynamicSession.criticalAlertsCount > 0) Color.rgb(198, 40, 40) else Color.rgb(46, 125, 50)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText(
+                "Unique External Endpoints Observed: ${dynamicSession.flows.size}",
+                48f, y + 72f, statusPaint
+            )
+            y += 100f
+
+            // Dynamic Flows Table
+            ensureSpace(40f)
+            canvas.drawText("INTERCEPTED NETWORK ENDPOINTS & THREAT CLASSIFICATION:", 36f, y, headerPaint)
+            y += 16f
+
+            dynamicSession.flows.take(30).forEach { flow ->
+                val hasTaintLink = !flow.correlatedStaticSource.isNullOrBlank()
+                ensureSpace(if (hasTaintLink) 48f else 36f)
+
+                val badgeColor = when (flow.threatLevel) {
+                    "CRITICAL" -> Color.rgb(198, 40, 40)
+                    "HIGH" -> Color.rgb(230, 81, 0)
+                    "MEDIUM" -> Color.rgb(245, 124, 0)
+                    "BENIGN" -> Color.rgb(46, 125, 50)
+                    else -> Color.rgb(84, 110, 122)
+                }
+                val levelPaint = Paint(boldPaint).apply { color = badgeColor }
+                val verifiedText = if (flow.isVerifiedExfiltration) " [VERIFIED EXFILTRATION]" else ""
+                canvas.drawText("[${flow.threatLevel}]$verifiedText  ${flow.domain}  (${flow.protocol}:${flow.dstPort})", 40f, y, levelPaint)
+                y += 13f
+                canvas.drawText(
+                    "Entity: ${flow.entity} (${flow.category})  |  Sent ${formatBytes(flow.bytesSent)} / Recv ${formatBytes(flow.bytesReceived)}",
+                    50f, y, textPaint
+                )
+                y += 13f
+                if (hasTaintLink) {
+                    val taintPaint = Paint(textPaint).apply { color = Color.rgb(183, 28, 28) }
+                    canvas.drawText("Static Taint Link: ${flow.correlatedStaticSource}".take(86), 50f, y, taintPaint)
+                    y += 13f
+                }
+                y += 4f
+            }
+            y += 8f
         }
-        canvas.drawText(
-            if (report.definitive_leaks_count > 0) "Definitive Leaks Found: ${report.definitive_leaks_count}" else "Clean - No Leaks Detected",
-            50f, y + 76f, leakStatusPaint
-        )
-        y += 105f
 
-        // Detailed Findings Header
-        canvas.drawText("DOCUMENTED VULNERABILITY FLOWS (Sample Excerpts):", 36f, y, headerPaint)
-        y += 18f
+        // Section 2: Static Analysis Summary (if present)
+        if (staticReport != null) {
+            ensureSpace(105f)
+            val statBoxPaint = Paint().apply {
+                color = if (staticReport.definitive_leaks_count > 0) Color.rgb(255, 243, 224) else Color.rgb(232, 245, 233)
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(36f, y, 559f, y + 66f, 6f, 6f, statBoxPaint)
+            canvas.drawText("STATIC CODE TAINT ANALYSIS SUMMARY", 48f, y + 20f, headerPaint)
+            canvas.drawText("Analysis Engine: ${staticReport.engine ?: "FlowDroid / Smali AST"}", 48f, y + 36f, textPaint)
+            val leakPaint = Paint(boldPaint).apply {
+                color = if (staticReport.definitive_leaks_count > 0) Color.rgb(211, 47, 47) else Color.rgb(46, 125, 50)
+                textSize = 11f
+            }
+            canvas.drawText(
+                if (staticReport.definitive_leaks_count > 0) "Definitive Static Leaks Found: ${staticReport.definitive_leaks_count}" else "Clean - 0 Static Leaks Detected",
+                48f, y + 54f, leakPaint
+            )
+            y += 82f
 
-        report.findings.take(9).forEachIndexed { index, leak ->
-            canvas.drawText("#$index [${leak.confidence ?: "CONFIRMED"}] Flow Path", 40f, y, boldPaint)
-            y += 14f
-            val srcText = "SOURCE: " + (leak.source?.target_signature ?: leak.source?.method ?: "N/A").take(85)
-            canvas.drawText(srcText, 50f, y, textPaint)
-            y += 13f
-            val snkText = "SINK:   " + (leak.sink?.target_signature ?: leak.sink?.method ?: "N/A").take(85)
-            canvas.drawText(snkText, 50f, y, textPaint)
-            y += 18f
+            if (staticReport.findings.isNotEmpty()) {
+                ensureSpace(32f)
+                canvas.drawText("DOCUMENTED STATIC SOURCE-TO-SINK PATHS:", 36f, y, headerPaint)
+                y += 16f
+
+                staticReport.findings.take(15).forEachIndexed { index, leak ->
+                    ensureSpace(44f)
+                    canvas.drawText("#$index [${leak.confidence ?: "CONFIRMED"}] Flow Path", 40f, y, boldPaint)
+                    y += 13f
+                    val srcText = "SOURCE: " + (leak.source?.target_signature ?: leak.source?.method ?: "N/A").take(84)
+                    canvas.drawText(srcText, 50f, y, textPaint)
+                    y += 12f
+                    val snkText = "SINK:   " + (leak.sink?.target_signature ?: leak.sink?.method ?: "N/A").take(84)
+                    canvas.drawText(snkText, 50f, y, textPaint)
+                    y += 16f
+                }
+            }
         }
 
-        // Footer
-        canvas.drawLine(36f, 790f, 559f, 790f, linePaint)
-        canvas.drawText("AndroidGuard Automated FYP Security System — Confidential Audit", 36f, 805f, subtitlePaint)
-
+        // Final Page Footer
+        canvas.drawLine(36f, 795f, 559f, 795f, linePaint)
+        canvas.drawText("AndroidGuard Automated FYP Security System — Page $pageNumber", 36f, 812f, subtitlePaint)
         pdfDocument.finishPage(page)
 
-        // Save PDF to cache dir
-        val safeName = appName.replace(" ", "_")
-        val pdfFile = File(context.cacheDir, "AndroidGuard_${safeName}_Report.pdf")
+        val safeName = appName.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
+        val pdfFile = File(context.cacheDir, "AndroidGuard_${safeName}_Dossier.pdf")
 
         try {
             FileOutputStream(pdfFile).use { out ->
@@ -169,7 +332,6 @@ object ReportExporter {
             }
             pdfDocument.close()
 
-            // Share PDF via FileProvider
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -181,9 +343,7 @@ object ReportExporter {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(shareIntent, "Save or Share Audit PDF via")
-            context.startActivity(chooser)
-
+            context.startActivity(Intent.createChooser(shareIntent, "Save or Share Audit PDF via"))
         } catch (e: Exception) {
             pdfDocument.close()
             Toast.makeText(context, "Failed to export PDF: ${e.message}", Toast.LENGTH_SHORT).show()

@@ -77,3 +77,33 @@ data class TrackerMetadata(
     @SerializedName("category") val category: String,
     @SerializedName("entity") val entity: String
 )
+
+data class DynamicFlowSummary(
+    val domain: String,
+    val classification: String,
+    val threatLevel: String,
+    val category: String,
+    val entity: String,
+    val protocol: String,
+    val dstPort: Int,
+    val bytesSent: Long,
+    val bytesReceived: Long,
+    val isVerifiedExfiltration: Boolean,
+    val correlatedStaticSource: String?,
+    val reason: String,
+    val timestampMs: Long
+)
+
+data class DynamicAuditSessionSummary(
+    val appName: String,
+    val packageName: String,
+    val timestampMs: Long,
+    val totalPackets: Int,
+    val dnsTlsCount: Int,
+    val trackerCount: Int,
+    val criticalAlertsCount: Int,
+    val verifiedExfiltrationCount: Int,
+    val totalBytesSent: Long,
+    val totalBytesReceived: Long,
+    val flows: List<DynamicFlowSummary>
+)
