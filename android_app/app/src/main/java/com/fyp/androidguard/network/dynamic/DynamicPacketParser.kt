@@ -168,7 +168,7 @@ object DynamicPacketParser {
             httpPath = httpPath,
             isPlaintextHttp = isPlaintextHttp,
             detectedPii = detectedPii,
-            isRawIpConnection = (effectiveDomain == null && payload.isNotEmpty() && dstPort !in listOf(80, 443))
+            isRawIpConnection = (effectiveDomain == null && payload.isNotEmpty() && dstPort !in listOf(53, 80, 443, 853))
         )
     }
 

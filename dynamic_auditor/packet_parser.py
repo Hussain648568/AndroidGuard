@@ -174,7 +174,7 @@ class PacketParser:
             http_path=http_path,
             is_plaintext_http=is_plaintext_http,
             detected_pii=detected_pii,
-            is_raw_ip_connection=(effective_domain is None and len(payload) > 0 and dst_port not in (80, 443))
+            is_raw_ip_connection=(effective_domain is None and len(payload) > 0 and dst_port not in (53, 80, 443, 853))
         )
 
     @staticmethod

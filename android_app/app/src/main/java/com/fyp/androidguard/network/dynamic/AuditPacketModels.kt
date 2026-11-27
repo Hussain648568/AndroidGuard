@@ -56,7 +56,8 @@ data class DynamicAuditResult(
     val entity: String? = null,
     val reason: String = "",
     val correlatedStaticSource: String? = null,
-    val isVerifiedExfiltration: Boolean = false
+    val isVerifiedExfiltration: Boolean = false,
+    val id: String = java.util.UUID.randomUUID().toString()
 )
 
 data class ThreatIntelligenceCatalog(

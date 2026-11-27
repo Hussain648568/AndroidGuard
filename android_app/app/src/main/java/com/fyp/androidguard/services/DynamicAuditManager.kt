@@ -108,14 +108,14 @@ object DynamicAuditManager {
             verifiedExfiltrationCount = currentStats.verifiedExfiltrationCount + if (isVerified) 1 else 0
         )
 
-        // Filter out noise packets with no domain and benign unknown background keepalives unless high risk
-        if (result.domain != null || isCritical) {
+        // Only log meaningful flows: packets with an extracted domain (DNS/SNI/HTTP) or HIGH/CRITICAL alerts
+        if (packet.domain != null || isCritical) {
             val currentList = _capturedEvents.value
-            // Avoid flooding the feed with identical domain+classification duplicates within 2 seconds
-            val recentDuplicate = currentList.take(5).any {
+            // Avoid flooding the feed with identical domain+classification duplicates within 5 seconds
+            val recentDuplicate = currentList.take(20).any {
                 it.domain == result.domain &&
                     it.classification == result.classification &&
-                    (result.packet.timestampMs - it.packet.timestampMs) < 2000L
+                    (result.packet.timestampMs - it.packet.timestampMs) < 5000L
             }
             if (!recentDuplicate) {
                 val updated = listOf(result) + currentList.take(299)

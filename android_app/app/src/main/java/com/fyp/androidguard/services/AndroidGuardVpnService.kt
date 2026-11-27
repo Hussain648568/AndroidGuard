@@ -10,9 +10,13 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.fyp.androidguard.network.dynamic.DynamicPacketParser
+import com.fyp.androidguard.network.dynamic.DynamicProtocolType
+import com.fyp.androidguard.network.dynamic.ParsedNetworkPacket
 import com.fyp.androidguard.network.dynamic.ThreatIntelligenceMatcher
 import com.fyp.androidguard.network.dynamic.VpnPacketBuilder
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -213,6 +217,9 @@ class AndroidGuardVpnService : VpnService() {
         val dstPort = buf.short.toInt() and 0xFFFF
         val udpLen = buf.short.toInt() and 0xFFFF
 
+        // Drop QUIC (UDP:443) to seamlessly force browsers onto TCP:443 TLS where SNI is observable
+        if (dstPort == 443) return
+
         val payloadLen = (udpLen - 8).coerceAtLeast(0).coerceAtMost(rawPacket.size - ihl - 8)
         val payload = rawPacket.copyOfRange(ihl + 8, ihl + 8 + payloadLen)
 
@@ -291,17 +298,30 @@ class AndroidGuardVpnService : VpnService() {
         private val sessionKey: String
     ) {
         private var socket: DatagramSocket? = null
-        private var job: Job? = null
+        private var readerJob: Job? = null
+        private var writerJob: Job? = null
+        private val outboundChannel = Channel<ByteArray>(Channel.UNLIMITED)
 
         fun startListening() {
-            job = serviceScope.launch {
-                try {
-                    val sock = DatagramSocket()
-                    protect(sock)
-                    sock.soTimeout = 15000 // 15s idle timeout
-                    socket = sock
+            val sock = DatagramSocket()
+            protect(sock)
+            sock.soTimeout = 15000 // 15s idle timeout
+            socket = sock
 
-                    val recvBuf = ByteArray(4096)
+            writerJob = serviceScope.launch {
+                val destAddr = InetAddress.getByAddress(remoteIp)
+                try {
+                    for (payload in outboundChannel) {
+                        sock.send(DatagramPacket(payload, payload.size, destAddr, remotePort))
+                    }
+                } catch (_: Exception) {
+                    close()
+                }
+            }
+
+            readerJob = serviceScope.launch {
+                try {
+                    val recvBuf = ByteArray(1472) // fits cleanly inside 1500 MTU
                     val dp = DatagramPacket(recvBuf, recvBuf.size)
                     while (isActive) {
                         sock.receive(dp)
@@ -323,25 +343,14 @@ class AndroidGuardVpnService : VpnService() {
         }
 
         fun send(payload: ByteArray) {
-            serviceScope.launch {
-                try {
-                    var retries = 0
-                    while (socket == null && retries < 10) {
-                        delay(10)
-                        retries++
-                    }
-                    val sock = socket ?: return@launch
-                    val destAddr = InetAddress.getByAddress(remoteIp)
-                    sock.send(DatagramPacket(payload, payload.size, destAddr, remotePort))
-                } catch (_: Exception) {
-                    close()
-                }
-            }
+            outboundChannel.trySend(payload)
         }
 
         fun close() {
             udpSessions.remove(sessionKey)
-            job?.cancel()
+            outboundChannel.close()
+            readerJob?.cancel()
+            writerJob?.cancel()
             try { socket?.close() } catch (_: Exception) {}
         }
     }
@@ -355,25 +364,28 @@ class AndroidGuardVpnService : VpnService() {
         private val sessionKey: String
     ) {
         private var socket: Socket? = null
-        private var remoteOut: OutputStream? = null
         private var job: Job? = null
+        private var writerJob: Job? = null
+        private val outboundChannel = Channel<ByteArray>(Channel.UNLIMITED)
 
-        private var ourSeq: Long = 10000L
-        private var clientExpectedSeq: Long = (clientInitialSeq + 1L) and 0xFFFFFFFFL
-        @Volatile private var connected = false
-        private val pendingClientPayloads = mutableListOf<ByteArray>()
+        @Volatile private var ourSeq: Long = 10000L
+        @Volatile private var clientExpectedSeq: Long = (clientInitialSeq + 1L) and 0xFFFFFFFFL
+
+        // Buffer first TLS ClientHello up to 4KB to handle Post-Quantum split handshakes
+        private val tlsBuffer = ByteArrayOutputStream()
+        @Volatile private var tlsInspected = false
 
         fun connectAndRelay() {
             job = serviceScope.launch {
                 try {
                     val sock = Socket()
                     protect(sock)
+                    sock.tcpNoDelay = true
                     val destAddr = InetAddress.getByAddress(remoteIp)
                     sock.connect(InetSocketAddress(destAddr, remotePort), 8000)
-                    sock.soTimeout = 30000
+                    sock.soTimeout = 120000 // 2 min idle timeout
                     socket = sock
-                    remoteOut = sock.getOutputStream()
-                    connected = true
+                    val remoteOut: OutputStream = sock.getOutputStream()
 
                     // Send SYN-ACK back to TUN
                     val synAck = VpnPacketBuilder.buildTcpPacket(
@@ -389,13 +401,16 @@ class AndroidGuardVpnService : VpnService() {
                     ourSeq = (ourSeq + 1L) and 0xFFFFFFFFL
                     writeToTun(synAck)
 
-                    // Flush any queued client data
-                    synchronized(pendingClientPayloads) {
-                        for (p in pendingClientPayloads) {
-                            remoteOut?.write(p)
+                    // Single FIFO writer coroutine guarantees strict in-order TCP delivery!
+                    writerJob = serviceScope.launch {
+                        try {
+                            for (payload in outboundChannel) {
+                                remoteOut.write(payload)
+                                remoteOut.flush()
+                            }
+                        } catch (_: Exception) {
+                            close()
                         }
-                        remoteOut?.flush()
-                        pendingClientPayloads.clear()
                     }
 
                     // Relay server -> client TUN stream
@@ -404,7 +419,6 @@ class AndroidGuardVpnService : VpnService() {
                     while (isActive) {
                         val readBytes = remoteIn.read(buf)
                         if (readBytes <= 0) {
-                            // Server closed connection: send FIN-ACK to TUN
                             val finAck = VpnPacketBuilder.buildTcpPacket(
                                 srcIp = remoteIp,
                                 dstIp = clientIp,
@@ -435,7 +449,6 @@ class AndroidGuardVpnService : VpnService() {
                         writeToTun(dataPacket)
                     }
                 } catch (_: Exception) {
-                    // Connection refused or timeout -> send RST back to app
                     val rst = VpnPacketBuilder.buildTcpPacket(
                         srcIp = remoteIp,
                         dstIp = clientIp,
@@ -456,6 +469,7 @@ class AndroidGuardVpnService : VpnService() {
         fun forwardClientPayload(seqNum: Long, payload: ByteArray) {
             if (seqNum == clientExpectedSeq) {
                 clientExpectedSeq = (clientExpectedSeq + payload.size.toLong()) and 0xFFFFFFFFL
+
                 // Send ACK back to TUN
                 val ack = VpnPacketBuilder.buildTcpPacket(
                     srcIp = remoteIp,
@@ -469,22 +483,49 @@ class AndroidGuardVpnService : VpnService() {
                 )
                 writeToTun(ack)
 
-                serviceScope.launch {
-                    try {
-                        if (connected && remoteOut != null) {
-                            remoteOut?.write(payload)
-                            remoteOut?.flush()
-                        } else {
-                            synchronized(pendingClientPayloads) {
-                                pendingClientPayloads.add(payload)
+                // Reassemble split TLS ClientHello (e.g. Chrome PQ Kyber >1400 bytes)
+                if (!tlsInspected && remotePort == 443) {
+                    val wasEmpty = tlsBuffer.size() == 0
+                    if (tlsBuffer.size() < 4096) {
+                        tlsBuffer.write(payload)
+                        val accumulated = tlsBuffer.toByteArray()
+                        val sni = DynamicPacketParser.extractTlsSni(accumulated)
+                        if (sni != null) {
+                            tlsInspected = true
+                            // Only record if it required multi-packet reassembly (single-packet SNI was already recorded in parse())
+                            if (!wasEmpty) {
+                                val srcAddr = InetAddress.getByAddress(clientIp).hostAddress ?: "10.0.0.2"
+                                val dstAddr = InetAddress.getByAddress(remoteIp).hostAddress ?: "0.0.0.0"
+                                val parsed = ParsedNetworkPacket(
+                                    protocol = DynamicProtocolType.TCP,
+                                    srcIp = srcAddr,
+                                    dstIp = dstAddr,
+                                    srcPort = clientPort,
+                                    dstPort = remotePort,
+                                    rawLength = accumulated.size,
+                                    payloadLength = accumulated.size,
+                                    domain = sni,
+                                    sni = sni
+                                )
+                                val result = threatMatcher.evaluatePacket(
+                                    packet = parsed,
+                                    firstPartyDomains = DynamicAuditManager.getFirstPartyHints(),
+                                    staticTaintSources = DynamicAuditManager.getStaticSourcesForPackage(currentTargetPackage)
+                                )
+                                DynamicAuditManager.recordEvent(result)
                             }
+                        } else if (accumulated.size >= 4096) {
+                            tlsInspected = true
                         }
-                    } catch (_: Exception) {
-                        close()
+                    } else {
+                        tlsInspected = true
                     }
                 }
+
+                // Queue into strict FIFO channel
+                outboundChannel.trySend(payload)
             } else {
-                // Out-of-order/duplicate retransmission: re-ACK expected seq
+                // Out-of-order / duplicate retransmission: re-ACK expected seq
                 val ack = VpnPacketBuilder.buildTcpPacket(
                     srcIp = remoteIp,
                     dstIp = clientIp,
@@ -517,6 +558,8 @@ class AndroidGuardVpnService : VpnService() {
 
         fun close() {
             tcpSessions.remove(sessionKey)
+            outboundChannel.close()
+            writerJob?.cancel()
             job?.cancel()
             try { socket?.close() } catch (_: Exception) {}
         }

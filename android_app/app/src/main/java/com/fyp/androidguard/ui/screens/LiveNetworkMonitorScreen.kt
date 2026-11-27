@@ -2,9 +2,11 @@ package com.fyp.androidguard.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,7 +21,11 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +53,25 @@ fun LiveNetworkMonitorScreen(
     onClearEvents: () -> Unit,
     onGoToAppsTab: () -> Unit
 ) {
+    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "CRITICAL", "TRACKERS"
+    val filteredEvents = remember(events, selectedFilter) {
+        when (selectedFilter) {
+            "CRITICAL" -> events.filter {
+                it.threatLevel == DynamicThreatLevel.CRITICAL ||
+                    it.threatLevel == DynamicThreatLevel.HIGH ||
+                    it.isVerifiedExfiltration
+            }
+            "TRACKERS" -> events.filter { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER }
+            else -> events
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(filteredEvents.firstOrNull()?.id) {
+        if (listState.firstVisibleItemIndex <= 2 && filteredEvents.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -128,7 +153,7 @@ fun LiveNetworkMonitorScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 2. Live Telemetry Metrics Row
+        // 2. Live Telemetry Metrics Row (Trackers & Critical/Leaks cards act as quick filters)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -137,38 +162,59 @@ fun LiveNetworkMonitorScreen(
                 label = "Packets",
                 value = stats.totalPackets.toString(),
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f)
+                isSelected = selectedFilter == "ALL",
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { selectedFilter = "ALL" }
             )
             StatMiniCard(
                 label = "DNS/TLS",
                 value = "${stats.dnsQueries + stats.tlsConnections}",
                 color = Color(0xFF0288D1),
-                modifier = Modifier.weight(1f)
+                isSelected = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { selectedFilter = "ALL" }
             )
             StatMiniCard(
                 label = "Trackers",
                 value = stats.trackerCount.toString(),
                 color = Color(0xFFF57C00),
-                modifier = Modifier.weight(1f)
+                isSelected = selectedFilter == "TRACKERS",
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        selectedFilter = if (selectedFilter == "TRACKERS") "ALL" else "TRACKERS"
+                    }
             )
             StatMiniCard(
                 label = "Critical/Leaks",
                 value = "${stats.criticalAlerts}",
                 color = if (stats.criticalAlerts > 0) Color(0xFFD32F2F) else Color(0xFF2E7D32),
-                modifier = Modifier.weight(1f)
+                isSelected = selectedFilter == "CRITICAL",
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        selectedFilter = if (selectedFilter == "CRITICAL") "ALL" else "CRITICAL"
+                    }
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 3. Feed Header
+        // 3. Feed Header + Filter Indicator
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val filterLabel = when (selectedFilter) {
+                "CRITICAL" -> "Critical & Leaks"
+                "TRACKERS" -> "Trackers"
+                else -> "Intercepted Flows"
+            }
             Text(
-                text = "Intercepted Network Flows (${events.size})",
+                text = "$filterLabel (${filteredEvents.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -185,7 +231,7 @@ fun LiveNetworkMonitorScreen(
         }
 
         // 4. Intercepted Events Feed
-        if (events.isEmpty()) {
+        if (filteredEvents.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -202,7 +248,10 @@ fun LiveNetworkMonitorScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = if (isMonitoring)
-                            "Listening on local VPN TUN...\nOpen $targetAppName to trigger network traffic."
+                            if (selectedFilter == "ALL")
+                                "Listening on local VPN TUN...\nOpen $targetAppName to trigger network traffic."
+                            else
+                                "No $selectedFilter alerts recorded yet."
                         else
                             "No live telemetry captured yet.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -213,11 +262,12 @@ fun LiveNetworkMonitorScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(events) { event ->
+                items(filteredEvents, key = { it.id }) { event ->
                     DynamicEventCard(event)
                 }
             }
@@ -230,13 +280,14 @@ private fun StatMiniCard(
     label: String,
     value: String,
     color: Color,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = color.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.25f))
+        color = if (isSelected) color.copy(alpha = 0.2f) else color.copy(alpha = 0.1f),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) color else color.copy(alpha = 0.25f))
     ) {
         Column(
             modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
