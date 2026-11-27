@@ -123,4 +123,31 @@ class DynamicPacketParserTest {
         assertEquals(DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE, res.classification)
         assertEquals(DynamicThreatLevel.CRITICAL, res.threatLevel)
     }
+
+    @Test
+    fun testVpnPacketBuilderRoundTrip() {
+        val srcIp = byteArrayOf(8, 8, 8, 8)
+        val dstIp = byteArrayOf(10, 0, 0, 2)
+        val payload = "hello-dns".toByteArray()
+
+        val udpPacket = VpnPacketBuilder.buildUdpPacket(srcIp, dstIp, 53, 54321, payload)
+        val parsedUdp = DynamicPacketParser.parse(udpPacket)
+        assertNotNull(parsedUdp)
+        assertEquals(DynamicProtocolType.UDP, parsedUdp?.protocol)
+        assertEquals("8.8.8.8", parsedUdp?.srcIp)
+        assertEquals("10.0.0.2", parsedUdp?.dstIp)
+        assertEquals(53, parsedUdp?.srcPort)
+        assertEquals(54321, parsedUdp?.dstPort)
+        assertEquals(payload.size, parsedUdp?.payloadLength)
+
+        val tcpPacket = VpnPacketBuilder.buildTcpPacket(
+            srcIp, dstIp, 443, 49152, 1000L, 2000L,
+            VpnPacketBuilder.TCP_SYN or VpnPacketBuilder.TCP_ACK
+        )
+        val parsedTcp = DynamicPacketParser.parse(tcpPacket)
+        assertNotNull(parsedTcp)
+        assertEquals(DynamicProtocolType.TCP, parsedTcp?.protocol)
+        assertEquals(443, parsedTcp?.srcPort)
+        assertEquals(49152, parsedTcp?.dstPort)
+    }
 }

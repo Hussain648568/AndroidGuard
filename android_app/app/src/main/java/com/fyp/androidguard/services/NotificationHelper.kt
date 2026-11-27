@@ -17,6 +17,7 @@ object NotificationHelper {
     const val CHANNEL_NAME = "Static Analysis Alerts"
     const val FOREGROUND_NOTIFICATION_ID = 2001
     const val COMPLETION_NOTIFICATION_ID = 2002
+    const val VPN_FOREGROUND_NOTIFICATION_ID = 2003
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -119,5 +120,32 @@ object NotificationHelper {
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(COMPLETION_NOTIFICATION_ID, notification)
+    }
+
+    fun buildVpnForegroundNotification(context: Context, appName: String, stopActionIntent: PendingIntent): Notification {
+        createNotificationChannel(context)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("EXTRA_OPEN_LIVE_MONITOR", true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            3,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setContentTitle("🛡️ Live Network Audit Active")
+            .setContentText("Inspecting DNS, TLS SNI & HTTP traffic for $appName")
+            .setSubText("Non-Root VpnService")
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentIntent(pendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Monitor", stopActionIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
     }
 }

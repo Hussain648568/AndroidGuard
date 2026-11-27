@@ -1,11 +1,13 @@
 package com.fyp.androidguard
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -67,7 +70,10 @@ import com.fyp.androidguard.models.AuditHistoryItem
 import com.fyp.androidguard.models.LeakFinding
 import com.fyp.androidguard.services.ActiveAnalysisJob
 import com.fyp.androidguard.services.AnalysisStateManager
+import com.fyp.androidguard.services.AndroidGuardVpnService
+import com.fyp.androidguard.services.DynamicAuditManager
 import com.fyp.androidguard.ui.screens.InstalledApp
+import com.fyp.androidguard.ui.screens.LiveNetworkMonitorScreen
 import com.fyp.androidguard.ui.screens.MainViewModel
 import com.fyp.androidguard.ui.screens.UiState
 import com.fyp.androidguard.ui.theme.AndroidGuardTheme
@@ -112,6 +118,10 @@ class MainActivity : ComponentActivity() {
                 viewModelInstance?.viewActiveResult(result)
             }
         }
+        if (intent?.getBooleanExtra("EXTRA_OPEN_LIVE_MONITOR", false) == true) {
+            viewModelInstance?.resetToAppList()
+            viewModelInstance?.setActiveTab(1)
+        }
     }
 }
 
@@ -146,8 +156,43 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsState()
     val activeJob by viewModel.activeJob.collectAsState()
     val historyList by viewModel.history.collectAsState()
+    val navigationTab by viewModel.activeTab.collectAsState()
 
-    var navigationTab by remember { mutableIntStateOf(0) } // 0 = Apps, 1 = Past Audits
+    // Live VPN Monitoring States
+    val isVpnMonitoring by viewModel.isVpnMonitoring.collectAsState()
+    val vpnTargetAppName by viewModel.vpnTargetAppName.collectAsState()
+    val vpnTargetPackageName by viewModel.vpnTargetPackageName.collectAsState()
+    val capturedNetworkEvents by viewModel.capturedNetworkEvents.collectAsState()
+    val dynamicPacketStats by viewModel.dynamicPacketStats.collectAsState()
+
+    var pendingVpnTarget by remember { mutableStateOf<InstalledApp?>(null) }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingVpnTarget?.let { target ->
+                AndroidGuardVpnService.start(context, target.packageName, target.appName)
+                viewModel.setActiveTab(1)
+                Toast.makeText(context, "Live VPN monitor active for ${target.appName}", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "VPN permission is required for non-root traffic inspection.", Toast.LENGTH_LONG).show()
+        }
+        pendingVpnTarget = null
+    }
+
+    fun startLiveMonitor(app: InstalledApp) {
+        val prepareIntent = VpnService.prepare(context)
+        if (prepareIntent == null) {
+            AndroidGuardVpnService.start(context, app.packageName, app.appName)
+            viewModel.setActiveTab(1)
+            Toast.makeText(context, "Live VPN monitor active for ${app.appName}", Toast.LENGTH_SHORT).show()
+        } else {
+            pendingVpnTarget = app
+            vpnPermissionLauncher.launch(prepareIntent)
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -204,18 +249,34 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = navigationTab == 0,
-                        onClick = { navigationTab = 0 },
+                        onClick = { viewModel.setActiveTab(0) },
                         icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
-                        label = { Text("Installed Apps") }
+                        label = { Text("Apps") }
                     )
                     NavigationBarItem(
                         selected = navigationTab == 1,
+                        onClick = { viewModel.setActiveTab(1) },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (isVpnMonitoring) {
+                                        Badge(containerColor = Color(0xFF00C853))
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.NetworkCheck, contentDescription = "Live Monitor")
+                            }
+                        },
+                        label = { Text("Live Monitor") }
+                    )
+                    NavigationBarItem(
+                        selected = navigationTab == 2,
                         onClick = {
-                            navigationTab = 1
+                            viewModel.setActiveTab(2)
                             viewModel.loadHistory(context)
                         },
-                        icon = { Icon(Icons.Default.History, contentDescription = "Analysis History") },
-                        label = { Text("Analysis History (${historyList.size})") }
+                        icon = { Icon(Icons.Default.History, contentDescription = "History") },
+                        label = { Text("History (${historyList.size})") }
                     )
                 }
             }
@@ -226,11 +287,12 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                 when (state) {
                     is UiState.LoadingApps -> LoadingScreen("Discovering installed applications...")
                     is UiState.AppList -> {
-                        if (navigationTab == 0) {
-                            AppListScreen(
+                        when (navigationTab) {
+                            0 -> AppListScreen(
                                 apps = state.apps,
                                 activeJob = activeJob,
                                 historyList = historyList,
+                                activeVpnPackage = if (isVpnMonitoring) vpnTargetPackageName else null,
                                 onAppSelected = { app ->
                                     viewModel.startBackgroundAnalysis(context, app)
                                     Toast.makeText(
@@ -241,10 +303,28 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 },
                                 onViewHistoryReport = { item ->
                                     viewModel.openHistoryReport(item)
+                                },
+                                onStartLiveMonitor = { app ->
+                                    startLiveMonitor(app)
                                 }
                             )
-                        } else {
-                            AnalysisHistoryScreen(
+                            1 -> LiveNetworkMonitorScreen(
+                                isMonitoring = isVpnMonitoring,
+                                targetAppName = vpnTargetAppName,
+                                targetPackageName = vpnTargetPackageName,
+                                stats = dynamicPacketStats,
+                                events = capturedNetworkEvents,
+                                onStopMonitoring = {
+                                    AndroidGuardVpnService.stop(context)
+                                },
+                                onClearEvents = {
+                                    DynamicAuditManager.clearSession()
+                                },
+                                onGoToAppsTab = {
+                                    viewModel.setActiveTab(0)
+                                }
+                            )
+                            else -> AnalysisHistoryScreen(
                                 history = historyList,
                                 onOpenReport = { item -> viewModel.openHistoryReport(item) }
                             )
@@ -287,8 +367,10 @@ fun AppListScreen(
     apps: List<InstalledApp>,
     activeJob: ActiveAnalysisJob?,
     historyList: List<AuditHistoryItem>,
+    activeVpnPackage: String? = null,
     onAppSelected: (InstalledApp) -> Unit,
-    onViewHistoryReport: (AuditHistoryItem) -> Unit
+    onViewHistoryReport: (AuditHistoryItem) -> Unit,
+    onStartLiveMonitor: (InstalledApp) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val filteredApps = remember(searchQuery, apps) {
@@ -496,7 +578,26 @@ fun AppListScreen(
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val isVpnOnThisApp = activeVpnPackage == app.packageName
+                            IconButton(
+                                onClick = { onStartLiveMonitor(app) },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(
+                                        color = if (isVpnOnThisApp) Color(0xFF00C853).copy(alpha = 0.2f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NetworkCheck,
+                                    contentDescription = "Live Network Monitor",
+                                    tint = if (isVpnOnThisApp) Color(0xFF00C853) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             if (isAppCurrentlyAnalyzing) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),

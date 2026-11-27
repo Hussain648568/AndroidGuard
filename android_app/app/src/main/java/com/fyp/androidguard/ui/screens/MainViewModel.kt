@@ -12,10 +12,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fyp.androidguard.models.AnalysisReport
 import com.fyp.androidguard.models.AuditHistoryItem
+import com.fyp.androidguard.network.dynamic.DynamicAuditResult
 import com.fyp.androidguard.services.ActiveAnalysisJob
 import com.fyp.androidguard.services.AnalysisService
 import com.fyp.androidguard.services.AnalysisStateManager
 import com.fyp.androidguard.services.AuditHistoryManager
+import com.fyp.androidguard.services.DynamicAuditManager
+import com.fyp.androidguard.services.DynamicPacketStats
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +50,20 @@ class MainViewModel : ViewModel() {
     private val _history = MutableStateFlow<List<AuditHistoryItem>>(emptyList())
     val history: StateFlow<List<AuditHistoryItem>> = _history
 
+    private val _activeTab = MutableStateFlow(0) // 0 = Apps, 1 = Live Monitor, 2 = History
+    val activeTab: StateFlow<Int> = _activeTab
+
+    fun setActiveTab(tab: Int) {
+        _activeTab.value = tab
+    }
+
+    // Live Network Auditing States
+    val isVpnMonitoring: StateFlow<Boolean> = DynamicAuditManager.isMonitoring
+    val vpnTargetAppName: StateFlow<String?> = DynamicAuditManager.targetAppName
+    val vpnTargetPackageName: StateFlow<String?> = DynamicAuditManager.targetPackageName
+    val capturedNetworkEvents: StateFlow<List<DynamicAuditResult>> = DynamicAuditManager.capturedEvents
+    val dynamicPacketStats: StateFlow<DynamicPacketStats> = DynamicAuditManager.stats
+
     private var cachedAppList: List<InstalledApp> = emptyList()
 
     init {
@@ -70,12 +87,19 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val items = AuditHistoryManager.getHistory(context)
             _history.value = items
+            items.forEach { item ->
+                try {
+                    val report = Gson().fromJson(item.rawJson, AnalysisReport::class.java)
+                    DynamicAuditManager.registerStaticReport(item.packageName, report)
+                } catch (_: Exception) {}
+            }
         }
     }
 
     fun openHistoryReport(item: AuditHistoryItem) {
         try {
             val report = Gson().fromJson(item.rawJson, AnalysisReport::class.java)
+            DynamicAuditManager.registerStaticReport(item.packageName, report)
             _uiState.value = UiState.Result(report, item.rawJson, item.appName)
         } catch (e: Exception) {
             _uiState.value = UiState.Error("Failed to open cached report: ${e.message}")

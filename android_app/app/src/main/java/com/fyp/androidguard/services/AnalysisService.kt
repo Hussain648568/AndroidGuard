@@ -177,6 +177,7 @@ class AnalysisService : Service() {
         }
 
         val result = UiState.Result(report, reportStr, appName)
+        DynamicAuditManager.registerStaticReport(packageName, report)
         AnalysisStateManager.setResult(result)
 
         val engineName = if (isCached) "SHA-256 Cache (Instant)" else (report.engine ?: "Static Analysis")
