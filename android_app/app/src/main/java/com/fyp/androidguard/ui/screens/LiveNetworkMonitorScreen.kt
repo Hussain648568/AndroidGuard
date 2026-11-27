@@ -49,6 +49,7 @@ fun LiveNetworkMonitorScreen(
     targetPackageName: String?,
     stats: DynamicPacketStats,
     events: List<DynamicAuditResult>,
+    domainByteStats: Map<String, Pair<Long, Long>> = emptyMap(),
     onStopMonitoring: () -> Unit,
     onClearEvents: () -> Unit,
     onGoToAppsTab: () -> Unit
@@ -268,7 +269,13 @@ fun LiveNetworkMonitorScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filteredEvents, key = { it.id }) { event ->
-                    DynamicEventCard(event)
+                    val endpointKey = (event.domain ?: event.packet.dstIp).lowercase()
+                    val flowBytes = domainByteStats[endpointKey]
+                    DynamicEventCard(
+                        event = event,
+                        bytesSent = flowBytes?.first ?: event.bytesSent,
+                        bytesRecv = flowBytes?.second ?: event.bytesReceived
+                    )
                 }
             }
         }
@@ -311,8 +318,19 @@ private fun StatMiniCard(
     }
 }
 
+private fun formatByteCount(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    return String.format(Locale.US, "%.2f MB", kb / 1024.0)
+}
+
 @Composable
-private fun DynamicEventCard(event: DynamicAuditResult) {
+private fun DynamicEventCard(
+    event: DynamicAuditResult,
+    bytesSent: Long = 0L,
+    bytesRecv: Long = 0L
+) {
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val timeStr = timeFormatter.format(Date(event.packet.timestampMs))
 
@@ -396,13 +414,30 @@ private fun DynamicEventCard(event: DynamicAuditResult) {
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            if (!event.entity.isNullOrBlank() || !event.category.isNullOrBlank()) {
-                Text(
-                    text = "${event.entity ?: "Unknown"} • ${event.category ?: "Network"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accentColor
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    if (!event.entity.isNullOrBlank() || !event.category.isNullOrBlank()) {
+                        Text(
+                            text = "${event.entity ?: "Unknown"} • ${event.category ?: "Network"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor
+                        )
+                    }
+                }
+                if (bytesSent > 0L || bytesRecv > 0L) {
+                    Text(
+                        text = "↑ ${formatByteCount(bytesSent)}  ↓ ${formatByteCount(bytesRecv)}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (event.reason.isNotBlank()) {

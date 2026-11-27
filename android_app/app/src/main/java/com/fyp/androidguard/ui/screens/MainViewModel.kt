@@ -63,6 +63,7 @@ class MainViewModel : ViewModel() {
     val vpnTargetPackageName: StateFlow<String?> = DynamicAuditManager.targetPackageName
     val capturedNetworkEvents: StateFlow<List<DynamicAuditResult>> = DynamicAuditManager.capturedEvents
     val dynamicPacketStats: StateFlow<DynamicPacketStats> = DynamicAuditManager.stats
+    val domainByteStats: StateFlow<Map<String, Pair<Long, Long>>> = DynamicAuditManager.domainByteStats
 
     private var cachedAppList: List<InstalledApp> = emptyList()
 

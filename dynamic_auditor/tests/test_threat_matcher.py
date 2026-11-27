@@ -162,3 +162,75 @@ def test_raw_ip_backdoor_connection(matcher):
     result = matcher.evaluate_packet(packet)
     assert result.classification == ThreatClassification.RAW_IP_EXFILTRATION
     assert result.threat_level == ThreatLevel.HIGH
+
+
+def test_easyprivacy_subdomain_matching(matcher):
+    packet = ParsedPacket(
+        protocol=ProtocolType.TCP,
+        src_ip="10.0.0.1",
+        dst_ip="151.101.65.164",
+        src_port=40007,
+        dst_port=443,
+        raw_length=150,
+        payload_length=110,
+        domain="a.et.nytimes.com",
+        sni="a.et.nytimes.com"
+    )
+    result = matcher.evaluate_packet(packet)
+    assert result.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert result.threat_level == ThreatLevel.MEDIUM
+
+
+def test_strict_dns_tunneling_detection(matcher):
+    # Long hex-encoded subdomain (>50 char label) -> DNS Tunneling
+    tunnel_packet = ParsedPacket(
+        protocol=ProtocolType.UDP,
+        src_ip="10.0.0.1",
+        dst_ip="8.8.8.8",
+        src_port=52000,
+        dst_port=53,
+        raw_length=140,
+        payload_length=110,
+        domain=("a" * 58) + ".exfil-custom.com",
+        dns_qtype=1
+    )
+    res_tunnel = matcher.evaluate_packet(tunnel_packet)
+    assert res_tunnel.classification == ThreatClassification.SUSPICIOUS_INFRASTRUCTURE
+    assert res_tunnel.threat_level == ThreatLevel.HIGH
+
+    # Normal Google CDN/DNS shard (21 char label) -> NOT flagged as DNS tunneling
+    normal_shard = ParsedPacket(
+        protocol=ProtocolType.UDP,
+        src_ip="10.0.0.1",
+        dst_ip="8.8.8.8",
+        src_port=52001,
+        dst_port=53,
+        raw_length=90,
+        payload_length=60,
+        domain="qsn9yb-dnsotls-ds.metric.gstatic.com",
+        dns_qtype=1
+    )
+    res_normal = matcher.evaluate_packet(normal_shard)
+    assert res_normal.classification == ThreatClassification.COMMERCIAL_TRACKER
+
+
+def test_unknown_third_party_with_static_taint_promotion(matcher):
+    packet = ParsedPacket(
+        protocol=ProtocolType.TCP,
+        src_ip="10.0.0.1",
+        dst_ip="203.0.113.50",
+        src_port=40008,
+        dst_port=443,
+        raw_length=150,
+        payload_length=110,
+        domain="api.undeclared-collector.io",
+        sni="api.undeclared-collector.io"
+    )
+    res = matcher.evaluate_packet(
+        packet,
+        static_taint_sources=["LocationManager.getLastKnownLocation()"]
+    )
+    assert res.classification == ThreatClassification.UNKNOWN_THIRD_PARTY
+    assert res.threat_level == ThreatLevel.MEDIUM
+    assert res.is_verified_exfiltration
+    assert res.correlated_static_source == "LocationManager.getLastKnownLocation()"

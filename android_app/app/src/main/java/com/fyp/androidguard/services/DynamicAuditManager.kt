@@ -39,6 +39,12 @@ object DynamicAuditManager {
     private val _stats = MutableStateFlow(DynamicPacketStats())
     val stats: StateFlow<DynamicPacketStats> = _stats
 
+    // Domain/Endpoint -> (BytesSent, BytesReceived)
+    private val byteTotalsMap = ConcurrentHashMap<String, LongArray>()
+    private val _domainByteStats = MutableStateFlow<Map<String, Pair<Long, Long>>>(emptyMap())
+    val domainByteStats: StateFlow<Map<String, Pair<Long, Long>>> = _domainByteStats
+    @Volatile private var lastByteEmitMs = 0L
+
     // Package -> List of static taint source descriptions
     private val staticSourcesCache = ConcurrentHashMap<String, List<String>>()
 
@@ -69,6 +75,8 @@ object DynamicAuditManager {
         _targetAppName.value = appName
         _capturedEvents.value = emptyList()
         _stats.value = DynamicPacketStats()
+        byteTotalsMap.clear()
+        _domainByteStats.value = emptyMap()
         firstPartyHints.clear()
 
         // Derive basic domain hint from reverse DNS package name (e.g. com.example.app -> example.com)
@@ -81,11 +89,38 @@ object DynamicAuditManager {
 
     fun stopSession() {
         _isMonitoring.value = false
+        emitByteSnapshot(force = true)
     }
 
     fun clearSession() {
         _capturedEvents.value = emptyList()
         _stats.value = DynamicPacketStats()
+        byteTotalsMap.clear()
+        _domainByteStats.value = emptyMap()
+    }
+
+    fun recordFlowBytes(endpoint: String?, sentDelta: Long, recvDelta: Long) {
+        if (endpoint.isNullOrBlank()) return
+        val key = endpoint.lowercase()
+        val counters = byteTotalsMap.getOrPut(key) { longArrayOf(0L, 0L) }
+        synchronized(counters) {
+            counters[0] += sentDelta
+            counters[1] += recvDelta
+        }
+        emitByteSnapshot(force = false)
+    }
+
+    private fun emitByteSnapshot(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastByteEmitMs) < 350L) return
+        lastByteEmitMs = now
+        val snapshot = HashMap<String, Pair<Long, Long>>(byteTotalsMap.size)
+        for ((k, arr) in byteTotalsMap) {
+            synchronized(arr) {
+                snapshot[k] = Pair(arr[0], arr[1])
+            }
+        }
+        _domainByteStats.value = snapshot
     }
 
     @Synchronized

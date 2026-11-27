@@ -148,6 +148,32 @@ def fetch_disconnect_trackers() -> dict:
     return trackers
 
 
+def fetch_easyprivacy_trackers(existing_trackers: dict) -> list:
+    """Fetches and normalizes EasyPrivacy tracker domains not already in Disconnect.me."""
+    url = "https://v.firebog.net/hosts/Easyprivacy.txt"
+    print(f"[*] Fetching EasyPrivacy tracker domains ({url})...")
+    ep_domains = []
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "AndroidGuard-Auditor/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            content = resp.read().decode("utf-8", errors="ignore")
+
+        for line in content.splitlines():
+            line = line.strip().lower()
+            if not line or line.startswith(("#", "!")):
+                continue
+            if "." in line and not line.startswith(".") and line not in existing_trackers:
+                ep_domains.append(line)
+
+        ep_domains = sorted(set(ep_domains))
+        print(f"[+] Successfully parsed {len(ep_domains)} additional tracker domains from EasyPrivacy.")
+    except Exception as e:
+        print(f"[!] Warning: Failed to fetch EasyPrivacy feed ({e}). Using minimal baseline.")
+        ep_domains = ["et.nytimes.com", "metrics.icloud.com", "pixel.advertising.com"]
+
+    return ep_domains
+
+
 def fetch_urlhaus_malware() -> list:
     """Fetches active malware and C2 domains from URLhaus community filter."""
     url = "https://raw.githubusercontent.com/curbengh/urlhaus-filter/master/urlhaus-filter-domains.txt"
@@ -198,7 +224,17 @@ def build_sqlite_database(data: dict, db_path: str):
     ]
     cur.executemany("INSERT OR REPLACE INTO trackers VALUES (?, ?, ?)", tracker_rows)
 
-    # 2. Malware C2 table
+    # 2. EasyPrivacy additional trackers table
+    cur.execute("""
+        CREATE TABLE easyprivacy_trackers (
+            domain TEXT PRIMARY KEY
+        )
+    """)
+    cur.execute("CREATE INDEX idx_easyprivacy_domain ON easyprivacy_trackers(domain)")
+    ep_rows = [(d,) for d in data.get("easyprivacy_domains", [])]
+    cur.executemany("INSERT OR IGNORE INTO easyprivacy_trackers VALUES (?)", ep_rows)
+
+    # 3. Malware C2 table
     cur.execute("""
         CREATE TABLE malware_c2 (
             domain TEXT PRIMARY KEY
@@ -243,29 +279,40 @@ def main():
     print("==================================================================")
 
     trackers = fetch_disconnect_trackers()
+    easyprivacy_domains = fetch_easyprivacy_trackers(trackers)
     malware_domains = fetch_urlhaus_malware()
 
     payload = {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "metadata": {
             "tracker_count": len(trackers),
+            "easyprivacy_count": len(easyprivacy_domains),
             "malware_domain_count": len(malware_domains),
             "dynamic_dns_count": len(DYNAMIC_DNS_SUFFIXES),
             "exfiltration_bin_count": len(EXFILTRATION_BINS),
         },
         "trackers": trackers,
+        "easyprivacy_domains": easyprivacy_domains,
         "dynamic_dns_suffixes": DYNAMIC_DNS_SUFFIXES,
         "exfiltration_bins": EXFILTRATION_BINS,
         "suspicious_ports": SUSPICIOUS_PORTS,
         "malware_c2_domains": malware_domains,
     }
 
-    # Write JSON payload
-    print(f"[*] Writing JSON payload to {JSON_OUTPUT}...")
+    # Write compact JSON payload (optimal for on-device Android asset footprint)
+    print(f"[*] Writing compact JSON payload to {JSON_OUTPUT}...")
     with open(JSON_OUTPUT, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+        json.dump(payload, f, separators=(",", ":"))
     print(f"[+] JSON output saved: {JSON_OUTPUT} ({os.path.getsize(JSON_OUTPUT) / 1024 / 1024:.2f} MB)")
+
+    # Sync directly to Android App assets if directory exists
+    android_asset = os.path.join(os.path.dirname(DATASETS_DIR), "..", "android_app", "app", "src", "main", "assets", "threat_intelligence.json")
+    android_asset = os.path.abspath(android_asset)
+    if os.path.exists(os.path.dirname(android_asset)):
+        import shutil
+        shutil.copyfile(JSON_OUTPUT, android_asset)
+        print(f"[+] Synced asset to Android App: {android_asset}")
 
     # Build SQLite indexed database
     print(f"[*] Generating indexed SQLite threat database...")

@@ -164,6 +164,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val vpnTargetPackageName by viewModel.vpnTargetPackageName.collectAsState()
     val capturedNetworkEvents by viewModel.capturedNetworkEvents.collectAsState()
     val dynamicPacketStats by viewModel.dynamicPacketStats.collectAsState()
+    val domainByteStats by viewModel.domainByteStats.collectAsState()
 
     var pendingVpnTarget by remember { mutableStateOf<InstalledApp?>(null) }
 
@@ -314,6 +315,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 targetPackageName = vpnTargetPackageName,
                                 stats = dynamicPacketStats,
                                 events = capturedNetworkEvents,
+                                domainByteStats = domainByteStats,
                                 onStopMonitoring = {
                                     AndroidGuardVpnService.stop(context)
                                 },

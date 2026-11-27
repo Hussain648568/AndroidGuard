@@ -9,6 +9,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
 
     private var catalog: ThreatIntelligenceCatalog? = null
     private val trackersMap = mutableMapOf<String, TrackerMetadata>()
+    private val easyprivacySet = mutableSetOf<String>()
     private val malwareC2Set = mutableSetOf<String>()
     private val dynamicDnsList = mutableListOf<String>()
     private val exfilBinsList = mutableListOf<String>()
@@ -30,6 +31,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     catalog = Gson().fromJson(reader, ThreatIntelligenceCatalog::class.java)
                     catalog?.let { cat ->
                         trackersMap.putAll(cat.trackers)
+                        cat.easyprivacyDomains?.let { easyprivacySet.addAll(it) }
                         malwareC2Set.addAll(cat.malwareC2Domains)
                         dynamicDnsList.addAll(cat.dynamicDnsSuffixes)
                         exfilBinsList.addAll(cat.exfiltrationBins)
@@ -50,6 +52,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         trackersMap["appsflyer.com"] = TrackerMetadata("Analytics", "AppsFlyer")
         trackersMap["adjust.com"] = TrackerMetadata("Analytics", "Adjust")
         trackersMap["branch.io"] = TrackerMetadata("Analytics", "Branch")
+
+        easyprivacySet.addAll(listOf("et.nytimes.com", "metrics.icloud.com", "pixel.advertising.com"))
 
         malwareC2Set.add("evil-c2-server.duckdns.org")
         malwareC2Set.add("stealer-exfil.ngrok.io")
@@ -116,6 +120,24 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             }
         }
 
+        // 2b. Check Strict DNS Tunneling Heuristic
+        if (domain != null) {
+            val tunnelReason = detectDnsTunneling(domain, packet)
+            if (tunnelReason != null) {
+                return DynamicAuditResult(
+                    packet = packet,
+                    classification = DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
+                    threatLevel = if (staticTaintSources.isNotEmpty()) DynamicThreatLevel.CRITICAL else DynamicThreatLevel.HIGH,
+                    domain = domain,
+                    category = "DNS Exfiltration / Tunneling",
+                    entity = "Protocol Anomaly",
+                    reason = tunnelReason,
+                    isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                    correlatedStaticSource = staticTaintSources.firstOrNull()
+                )
+            }
+        }
+
         // 3. Check Raw IP Sockets / Backdoor Ports
         if (packet.isRawIpConnection || suspiciousPortsSet.contains(packet.dstPort)) {
             return DynamicAuditResult(
@@ -166,11 +188,11 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             }
         }
 
-        // 6. Commercial Trackers & Ad Networks (with Suffix Matching)
+        // 6. Commercial Trackers & Ad Networks (Disconnect.me + EasyPrivacy Suffix Matching)
         if (domain != null) {
             val trackerMatch = matchDomainSuffix(domain)
             if (trackerMatch != null) {
-                val (matchedDomain, meta) = trackerMatch
+                val (_, meta) = trackerMatch
                 val isVerified = staticTaintSources.isNotEmpty()
                 val reasonSuffix = if (isVerified) " Correlated with static source: ${staticTaintSources.first()}." else ""
 
@@ -186,9 +208,41 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     correlatedStaticSource = staticTaintSources.firstOrNull()
                 )
             }
+
+            val epMatch = matchSetSuffix(domain, easyprivacySet)
+            if (epMatch != null) {
+                val isVerified = staticTaintSources.isNotEmpty()
+                val reasonSuffix = if (isVerified) " Correlated with static source: ${staticTaintSources.first()}." else ""
+
+                return DynamicAuditResult(
+                    packet = packet,
+                    classification = DynamicThreatClassification.COMMERCIAL_TRACKER,
+                    threatLevel = if (isVerified) DynamicThreatLevel.HIGH else DynamicThreatLevel.MEDIUM,
+                    domain = domain,
+                    category = "Privacy / Telemetry",
+                    entity = "EasyPrivacy Filter",
+                    reason = "Known tracking/telemetry domain via EasyPrivacy ($epMatch).$reasonSuffix",
+                    isVerifiedExfiltration = isVerified,
+                    correlatedStaticSource = staticTaintSources.firstOrNull()
+                )
+            }
         }
 
-        // 7. Unclassified Third Party
+        // 7. Unclassified Third Party (Promote if Static Taint Exists)
+        if (domain != null && staticTaintSources.isNotEmpty()) {
+            return DynamicAuditResult(
+                packet = packet,
+                classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
+                threatLevel = DynamicThreatLevel.MEDIUM,
+                domain = domain,
+                category = "Undeclared Endpoint + Static Leak",
+                entity = "Third Party",
+                reason = "App accesses sensitive data statically (${staticTaintSources.first()}) and connects to undeclared external endpoint.",
+                isVerifiedExfiltration = true,
+                correlatedStaticSource = staticTaintSources.first()
+            )
+        }
+
         return DynamicAuditResult(
             packet = packet,
             classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
@@ -199,6 +253,27 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             reason = "Unclassified external endpoint.",
             isVerifiedExfiltration = false
         )
+    }
+
+    private fun detectDnsTunneling(domain: String, packet: ParsedNetworkPacket): String? {
+        if (packet.dnsQtype == null) return null
+        val labels = domain.split(".")
+        val maxLabel = labels.maxOfOrNull { it.length } ?: 0
+        if (domain.length > 100 || maxLabel > 50) {
+            return "Abnormally long DNS query (${domain.length} chars, max label $maxLabel chars) indicative of DNS tunneling."
+        }
+        return null
+    }
+
+    private fun matchSetSuffix(domain: String, catalog: Set<String>): String? {
+        val parts = domain.lowercase().split(".")
+        for (i in 0 until parts.size - 1) {
+            val candidate = parts.subList(i, parts.size).joinToString(".")
+            if (catalog.contains(candidate)) {
+                return candidate
+            }
+        }
+        return null
     }
 
     private fun matchDomainSuffix(domain: String): Pair<String, TrackerMetadata>? {

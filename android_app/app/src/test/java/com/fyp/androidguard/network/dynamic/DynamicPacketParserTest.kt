@@ -150,4 +150,62 @@ class DynamicPacketParserTest {
         assertEquals(443, parsedTcp?.srcPort)
         assertEquals(49152, parsedTcp?.dstPort)
     }
+
+    @Test
+    fun testEasyPrivacyDnsTunnelingAndTaintPromotion() {
+        val matcher = ThreatIntelligenceMatcher()
+
+        // 1. EasyPrivacy match
+        val epPacket = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "151.101.65.164",
+            srcPort = 40007,
+            dstPort = 443,
+            rawLength = 150,
+            payloadLength = 110,
+            domain = "a.et.nytimes.com",
+            sni = "a.et.nytimes.com"
+        )
+        val epRes = matcher.evaluatePacket(epPacket)
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, epRes.classification)
+        assertEquals("EasyPrivacy Filter", epRes.entity)
+
+        // 2. Strict DNS Tunneling (>50 char label)
+        val longLabel = "b".repeat(55) + ".custom-exfil.org"
+        val dnsPacket = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.UDP,
+            srcIp = "10.0.0.1",
+            dstIp = "8.8.8.8",
+            srcPort = 52000,
+            dstPort = 53,
+            rawLength = 140,
+            payloadLength = 110,
+            domain = longLabel,
+            dnsQtype = 1
+        )
+        val dnsRes = matcher.evaluatePacket(dnsPacket)
+        assertEquals(DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE, dnsRes.classification)
+        assertEquals(DynamicThreatLevel.HIGH, dnsRes.threatLevel)
+
+        // 3. Unknown third-party promoted when static taint exists
+        val undeclaredPacket = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "203.0.113.50",
+            srcPort = 40008,
+            dstPort = 443,
+            rawLength = 150,
+            payloadLength = 110,
+            domain = "api.undeclared-endpoint.io",
+            sni = "api.undeclared-endpoint.io"
+        )
+        val taintedRes = matcher.evaluatePacket(
+            undeclaredPacket,
+            staticTaintSources = listOf("LocationManager.getLastKnownLocation()")
+        )
+        assertEquals(DynamicThreatLevel.MEDIUM, taintedRes.threatLevel)
+        assertTrue(taintedRes.isVerifiedExfiltration)
+        assertEquals("LocationManager.getLastKnownLocation()", taintedRes.correlatedStaticSource)
+    }
 }

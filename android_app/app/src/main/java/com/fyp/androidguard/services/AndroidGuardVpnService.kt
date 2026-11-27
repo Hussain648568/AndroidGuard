@@ -189,7 +189,9 @@ class AndroidGuardVpnService : VpnService() {
 
         // 1. Telemetry Inspection via Step 1 Parser & Threat Matcher
         val parsed = DynamicPacketParser.parse(rawPacket)
+        var parsedDomain: String? = null
         if (parsed != null) {
+            parsedDomain = parsed.domain
             val result = threatMatcher.evaluatePacket(
                 packet = parsed,
                 firstPartyDomains = DynamicAuditManager.getFirstPartyHints(),
@@ -205,12 +207,12 @@ class AndroidGuardVpnService : VpnService() {
         val dstIpBytes = rawPacket.copyOfRange(16, 20)
 
         when (proto) {
-            17 -> handleUdpPacket(rawPacket, ihl, srcIpBytes, dstIpBytes)
-            6 -> handleTcpPacket(rawPacket, ihl, srcIpBytes, dstIpBytes)
+            17 -> handleUdpPacket(rawPacket, ihl, srcIpBytes, dstIpBytes, parsedDomain)
+            6 -> handleTcpPacket(rawPacket, ihl, srcIpBytes, dstIpBytes, parsedDomain)
         }
     }
 
-    private fun handleUdpPacket(rawPacket: ByteArray, ihl: Int, srcIp: ByteArray, dstIp: ByteArray) {
+    private fun handleUdpPacket(rawPacket: ByteArray, ihl: Int, srcIp: ByteArray, dstIp: ByteArray, parsedDomain: String? = null) {
         if (rawPacket.size < ihl + 8) return
         val buf = ByteBuffer.wrap(rawPacket, ihl, rawPacket.size - ihl)
         val srcPort = buf.short.toInt() and 0xFFFF
@@ -227,14 +229,15 @@ class AndroidGuardVpnService : VpnService() {
         val sessionKey = "$srcPort->$dstAddrStr:$dstPort"
 
         val session = udpSessions.getOrPut(sessionKey) {
-            UdpRelaySession(srcIp, dstIp, srcPort, dstPort, sessionKey).also {
+            UdpRelaySession(srcIp, dstIp, srcPort, dstPort, sessionKey, dstAddrStr).also {
                 it.startListening()
             }
         }
+        if (parsedDomain != null) session.flowDomain = parsedDomain
         session.send(payload)
     }
 
-    private fun handleTcpPacket(rawPacket: ByteArray, ihl: Int, srcIp: ByteArray, dstIp: ByteArray) {
+    private fun handleTcpPacket(rawPacket: ByteArray, ihl: Int, srcIp: ByteArray, dstIp: ByteArray, parsedDomain: String? = null) {
         if (rawPacket.size < ihl + 20) return
         val buf = ByteBuffer.wrap(rawPacket, ihl, rawPacket.size - ihl)
         val srcPort = buf.short.toInt() and 0xFFFF
@@ -262,13 +265,14 @@ class AndroidGuardVpnService : VpnService() {
 
         if (isSyn && !isAck) {
             tcpSessions.remove(sessionKey)?.close()
-            val newSession = TcpRelaySession(srcIp, dstIp, srcPort, dstPort, seqNum, sessionKey)
+            val newSession = TcpRelaySession(srcIp, dstIp, srcPort, dstPort, seqNum, sessionKey, dstAddrStr)
             tcpSessions[sessionKey] = newSession
             newSession.connectAndRelay()
             return
         }
 
         val session = tcpSessions[sessionKey] ?: return
+        if (parsedDomain != null) session.flowDomain = parsedDomain
 
         if (payload.isNotEmpty()) {
             session.forwardClientPayload(seqNum, payload)
@@ -295,12 +299,14 @@ class AndroidGuardVpnService : VpnService() {
         private val remoteIp: ByteArray,
         private val clientPort: Int,
         private val remotePort: Int,
-        private val sessionKey: String
+        private val sessionKey: String,
+        private val dstAddrStr: String
     ) {
         private var socket: DatagramSocket? = null
         private var readerJob: Job? = null
         private var writerJob: Job? = null
         private val outboundChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        @Volatile var flowDomain: String? = null
 
         fun startListening() {
             val sock = DatagramSocket()
@@ -313,6 +319,7 @@ class AndroidGuardVpnService : VpnService() {
                 try {
                     for (payload in outboundChannel) {
                         sock.send(DatagramPacket(payload, payload.size, destAddr, remotePort))
+                        DynamicAuditManager.recordFlowBytes(flowDomain ?: dstAddrStr, payload.size.toLong(), 0L)
                     }
                 } catch (_: Exception) {
                     close()
@@ -326,6 +333,7 @@ class AndroidGuardVpnService : VpnService() {
                     while (isActive) {
                         sock.receive(dp)
                         val replyPayload = dp.data.copyOf(dp.length)
+                        DynamicAuditManager.recordFlowBytes(flowDomain ?: dstAddrStr, 0L, dp.length.toLong())
                         val replyPacket = VpnPacketBuilder.buildUdpPacket(
                             srcIp = remoteIp,
                             dstIp = clientIp,
@@ -361,7 +369,8 @@ class AndroidGuardVpnService : VpnService() {
         private val clientPort: Int,
         private val remotePort: Int,
         clientInitialSeq: Long,
-        private val sessionKey: String
+        private val sessionKey: String,
+        private val dstAddrStr: String
     ) {
         private var socket: Socket? = null
         private var job: Job? = null
@@ -370,6 +379,7 @@ class AndroidGuardVpnService : VpnService() {
 
         @Volatile private var ourSeq: Long = 10000L
         @Volatile private var clientExpectedSeq: Long = (clientInitialSeq + 1L) and 0xFFFFFFFFL
+        @Volatile var flowDomain: String? = null
 
         // Buffer first TLS ClientHello up to 4KB to handle Post-Quantum split handshakes
         private val tlsBuffer = ByteArrayOutputStream()
@@ -407,6 +417,7 @@ class AndroidGuardVpnService : VpnService() {
                             for (payload in outboundChannel) {
                                 remoteOut.write(payload)
                                 remoteOut.flush()
+                                DynamicAuditManager.recordFlowBytes(flowDomain ?: dstAddrStr, payload.size.toLong(), 0L)
                             }
                         } catch (_: Exception) {
                             close()
@@ -434,6 +445,7 @@ class AndroidGuardVpnService : VpnService() {
                             break
                         }
                         val chunk = buf.copyOf(readBytes)
+                        DynamicAuditManager.recordFlowBytes(flowDomain ?: dstAddrStr, 0L, chunk.size.toLong())
                         val dataPacket = VpnPacketBuilder.buildTcpPacket(
                             srcIp = remoteIp,
                             dstIp = clientIp,
@@ -492,6 +504,7 @@ class AndroidGuardVpnService : VpnService() {
                         val sni = DynamicPacketParser.extractTlsSni(accumulated)
                         if (sni != null) {
                             tlsInspected = true
+                            flowDomain = sni
                             // Only record if it required multi-packet reassembly (single-packet SNI was already recorded in parse())
                             if (!wasEmpty) {
                                 val srcAddr = InetAddress.getByAddress(clientIp).hostAddress ?: "10.0.0.2"

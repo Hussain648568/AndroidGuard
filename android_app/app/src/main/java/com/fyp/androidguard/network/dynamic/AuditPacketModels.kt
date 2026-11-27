@@ -57,6 +57,8 @@ data class DynamicAuditResult(
     val reason: String = "",
     val correlatedStaticSource: String? = null,
     val isVerifiedExfiltration: Boolean = false,
+    val bytesSent: Long = 0L,
+    val bytesReceived: Long = 0L,
     val id: String = java.util.UUID.randomUUID().toString()
 )
 
@@ -64,6 +66,7 @@ data class ThreatIntelligenceCatalog(
     @SerializedName("version") val version: String,
     @SerializedName("generated_at") val generatedAt: String,
     @SerializedName("trackers") val trackers: Map<String, TrackerMetadata>,
+    @SerializedName("easyprivacy_domains") val easyprivacyDomains: List<String>? = emptyList(),
     @SerializedName("dynamic_dns_suffixes") val dynamicDnsSuffixes: List<String>,
     @SerializedName("exfiltration_bins") val exfiltrationBins: List<String>,
     @SerializedName("suspicious_ports") val suspiciousPorts: List<Int>,
