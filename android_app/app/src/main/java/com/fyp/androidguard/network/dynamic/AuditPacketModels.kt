@@ -1,0 +1,75 @@
+package com.fyp.androidguard.network.dynamic
+
+import com.google.gson.annotations.SerializedName
+
+enum class DynamicProtocolType {
+    TCP,
+    UDP,
+    ICMP,
+    OTHER
+}
+
+enum class DynamicThreatLevel {
+    BENIGN,
+    LOW,
+    MEDIUM,
+    HIGH,
+    CRITICAL
+}
+
+enum class DynamicThreatClassification {
+    FIRST_PARTY,
+    COMMERCIAL_TRACKER,
+    PLAINTEXT_PII,
+    SUSPICIOUS_INFRASTRUCTURE,
+    MALWARE_C2,
+    RAW_IP_EXFILTRATION,
+    UNKNOWN_THIRD_PARTY
+}
+
+data class ParsedNetworkPacket(
+    val protocol: DynamicProtocolType,
+    val srcIp: String,
+    val dstIp: String,
+    val srcPort: Int,
+    val dstPort: Int,
+    val rawLength: Int,
+    val payloadLength: Int,
+    val domain: String? = null,
+    val dnsQtype: Int? = null,
+    val sni: String? = null,
+    val httpMethod: String? = null,
+    val httpHost: String? = null,
+    val httpPath: String? = null,
+    val isPlaintextHttp: Boolean = false,
+    val detectedPii: List<String> = emptyList(),
+    val isRawIpConnection: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class DynamicAuditResult(
+    val packet: ParsedNetworkPacket,
+    val classification: DynamicThreatClassification,
+    val threatLevel: DynamicThreatLevel,
+    val domain: String?,
+    val category: String? = null,
+    val entity: String? = null,
+    val reason: String = "",
+    val correlatedStaticSource: String? = null,
+    val isVerifiedExfiltration: Boolean = false
+)
+
+data class ThreatIntelligenceCatalog(
+    @SerializedName("version") val version: String,
+    @SerializedName("generated_at") val generatedAt: String,
+    @SerializedName("trackers") val trackers: Map<String, TrackerMetadata>,
+    @SerializedName("dynamic_dns_suffixes") val dynamicDnsSuffixes: List<String>,
+    @SerializedName("exfiltration_bins") val exfiltrationBins: List<String>,
+    @SerializedName("suspicious_ports") val suspiciousPorts: List<Int>,
+    @SerializedName("malware_c2_domains") val malwareC2Domains: List<String>
+)
+
+data class TrackerMetadata(
+    @SerializedName("category") val category: String,
+    @SerializedName("entity") val entity: String
+)

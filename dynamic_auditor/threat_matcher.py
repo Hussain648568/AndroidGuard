@@ -1,0 +1,277 @@
+"""
+AndroidGuard - 5-Tier Threat Intelligence & Exfiltration Matcher
+Correlates parsed packet metadata against threat datasets, dynamic DNS, and static taint traces.
+"""
+
+import os
+import json
+import sqlite3
+from enum import Enum
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Set, Tuple
+
+from .packet_parser import ParsedPacket
+
+
+class ThreatLevel(str, Enum):
+    BENIGN = "BENIGN"
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class ThreatClassification(str, Enum):
+    FIRST_PARTY = "FIRST_PARTY"
+    COMMERCIAL_TRACKER = "COMMERCIAL_TRACKER"
+    PLAINTEXT_PII = "PLAINTEXT_PII"
+    SUSPICIOUS_INFRASTRUCTURE = "SUSPICIOUS_INFRASTRUCTURE"
+    MALWARE_C2 = "MALWARE_C2"
+    RAW_IP_EXFILTRATION = "RAW_IP_EXFILTRATION"
+    UNKNOWN_THIRD_PARTY = "UNKNOWN_THIRD_PARTY"
+
+
+@dataclass
+class ThreatMatchResult:
+    classification: ThreatClassification
+    threat_level: ThreatLevel
+    domain: Optional[str]
+    category: Optional[str] = None
+    entity: Optional[str] = None
+    reason: str = ""
+    correlated_static_source: Optional[str] = None
+    is_verified_exfiltration: bool = False
+    details: Dict[str, str] = field(default_factory=dict)
+
+
+class ThreatMatcher:
+    """
+    High-performance in-memory and SQLite-backed threat matcher.
+    Supports exact domain lookups, multi-level subdomain suffix matching,
+    Dynamic DNS detection, and static taint correlation.
+    """
+
+    def __init__(self, dataset_path: Optional[str] = None):
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if not dataset_path:
+            json_candidate = os.path.join(base_dir, "datasets", "trackers", "threat_intelligence.json")
+            db_candidate = os.path.join(base_dir, "datasets", "trackers", "threat_intelligence.db")
+            if os.path.exists(json_candidate):
+                dataset_path = json_candidate
+            elif os.path.exists(db_candidate):
+                dataset_path = db_candidate
+            else:
+                dataset_path = None
+
+        self.trackers: Dict[str, Dict[str, str]] = {}
+        self.malware_c2: Set[str] = set()
+        self.dynamic_dns_suffixes: List[str] = []
+        self.exfiltration_bins: List[str] = []
+        self.suspicious_ports: Set[int] = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
+
+        if dataset_path and os.path.exists(dataset_path):
+            if dataset_path.endswith(".json"):
+                self._load_from_json(dataset_path)
+            elif dataset_path.endswith(".db"):
+                self._load_from_sqlite(dataset_path)
+        else:
+            self._load_fallback_defaults()
+
+    def _load_from_json(self, path: str):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self.trackers = data.get("trackers", {})
+            self.malware_c2 = set(data.get("malware_c2_domains", []))
+            self.dynamic_dns_suffixes = data.get("dynamic_dns_suffixes", [])
+            self.exfiltration_bins = data.get("exfiltration_bins", [])
+            self.suspicious_ports = set(data.get("suspicious_ports", []))
+        except Exception:
+            self._load_fallback_defaults()
+
+    def _load_from_sqlite(self, path: str):
+        try:
+            conn = sqlite3.connect(path)
+            cur = conn.cursor()
+            cur.execute("SELECT domain, category, entity FROM trackers")
+            self.trackers = {row[0]: {"category": row[1], "entity": row[2]} for row in cur.fetchall()}
+            
+            cur.execute("SELECT domain FROM malware_c2")
+            self.malware_c2 = {row[0] for row in cur.fetchall()}
+            
+            cur.execute("SELECT suffix FROM dynamic_dns")
+            self.dynamic_dns_suffixes = [row[0] for row in cur.fetchall()]
+            conn.close()
+        except Exception:
+            self._load_fallback_defaults()
+
+    def _load_fallback_defaults(self):
+        """Bundled minimal offline fallbacks."""
+        self.trackers = {
+            "google-analytics.com": {"category": "Analytics", "entity": "Google"},
+            "adservice.google.com": {"category": "Advertising", "entity": "Google"},
+            "googlesyndication.com": {"category": "Advertising", "entity": "Google"},
+            "pagead2.googlesyndication.com": {"category": "Advertising", "entity": "Google"},
+            "graph.facebook.com": {"category": "Social", "entity": "Meta"},
+            "facebook.com": {"category": "Social", "entity": "Meta"},
+            "appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},
+            "adjust.com": {"category": "Analytics", "entity": "Adjust"},
+            "branch.io": {"category": "Analytics", "entity": "Branch"},
+            "amplitude.com": {"category": "Analytics", "entity": "Amplitude"},
+        }
+        self.malware_c2 = {
+            "evil-c2-server.duckdns.org",
+            "stealer-exfil.ngrok.io",
+            "0x0x0pp.duckdns.org"
+        }
+        self.dynamic_dns_suffixes = [
+            "duckdns.org", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+            "loca.lt", "serveo.net", "no-ip.com", "ddns.net"
+        ]
+        self.exfiltration_bins = [
+            "webhook.site", "requestcatcher.com", "pipedream.net", "beeceptor.com"
+        ]
+        self.suspicious_ports = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
+
+    def _match_domain_suffix(self, domain: str, catalog: Dict[str, Dict[str, str]]) -> Optional[Tuple[str, Dict[str, str]]]:
+        """
+        Matches domain and all parent labels against catalog.
+        E.g. sub.analytics.google.com -> checks 'sub.analytics.google.com', 'analytics.google.com', 'google.com'.
+        """
+        parts = domain.lower().split(".")
+        for i in range(len(parts) - 1):
+            candidate = ".".join(parts[i:])
+            if candidate in catalog:
+                return candidate, catalog[candidate]
+        return None
+
+    def evaluate_packet(
+        self,
+        packet: ParsedPacket,
+        first_party_domains: Optional[List[str]] = None,
+        static_taint_sources: Optional[List[str]] = None
+    ) -> ThreatMatchResult:
+        """
+        Evaluates a parsed packet and classifies its threat level and exfiltration risk.
+        """
+        domain = packet.domain.lower() if packet.domain else None
+        first_party = [d.lower() for d in (first_party_domains or [])]
+        static_sources = static_taint_sources or []
+
+        # 1. Check for Active Malware / C2 Domain
+        if domain:
+            if domain in self.malware_c2:
+                return ThreatMatchResult(
+                    classification=ThreatClassification.MALWARE_C2,
+                    threat_level=ThreatLevel.CRITICAL,
+                    domain=domain,
+                    category="Malware C2",
+                    entity="Abuse.ch / URLhaus",
+                    reason=f"Destination matches confirmed active malware Command & Control infrastructure.",
+                    is_verified_exfiltration=bool(static_sources),
+                    correlated_static_source=static_sources[0] if static_sources else None
+                )
+
+        # 2. Check for Dynamic DNS & Fast-Flux Tunneling Infrastructure (Attacker Sinks)
+        if domain:
+            for ddns in self.dynamic_dns_suffixes:
+                if domain == ddns or domain.endswith("." + ddns):
+                    return ThreatMatchResult(
+                        classification=ThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
+                        threat_level=ThreatLevel.CRITICAL,
+                        domain=domain,
+                        category="Dynamic DNS / Tunneling",
+                        entity="Free/Disposable Host",
+                        reason=f"Destination utilizes dynamic DNS/tunneling service ({ddns}), characteristic of attacker exfiltration.",
+                        is_verified_exfiltration=bool(static_sources),
+                        correlated_static_source=static_sources[0] if static_sources else None
+                    )
+
+            for bin_domain in self.exfiltration_bins:
+                if domain == bin_domain or domain.endswith("." + bin_domain):
+                    return ThreatMatchResult(
+                        classification=ThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
+                        threat_level=ThreatLevel.CRITICAL,
+                        domain=domain,
+                        category="Exfiltration Webhook Bin",
+                        entity="Disposable Collector",
+                        reason=f"Destination uses out-of-band request collector ({bin_domain}) commonly employed for data theft.",
+                        is_verified_exfiltration=bool(static_sources),
+                        correlated_static_source=static_sources[0] if static_sources else None
+                    )
+
+        # 3. Check for Raw IP Socket Connections on Suspicious Backdoor Ports
+        if packet.is_raw_ip_connection or packet.dst_port in self.suspicious_ports:
+            return ThreatMatchResult(
+                classification=ThreatClassification.RAW_IP_EXFILTRATION,
+                threat_level=ThreatLevel.HIGH,
+                domain=packet.dst_ip,
+                category="Raw IP Socket",
+                entity=f"Port {packet.dst_port}",
+                reason=f"Application connects directly to raw IP address {packet.dst_ip}:{packet.dst_port} bypassing standard domain resolution.",
+                is_verified_exfiltration=bool(static_sources),
+                correlated_static_source=static_sources[0] if static_sources else None
+            )
+
+        # 4. Check for Plaintext HTTP Transmission of Sensitive PII
+        if packet.is_plaintext_http and packet.detected_pii:
+            pii_list_str = ", ".join(packet.detected_pii)
+            return ThreatMatchResult(
+                classification=ThreatClassification.PLAINTEXT_PII,
+                threat_level=ThreatLevel.HIGH,
+                domain=domain or packet.dst_ip,
+                category="Unencrypted PII Leak",
+                entity=packet.http_host or "Plaintext Server",
+                reason=f"Cleartext HTTP request exposes sensitive PII indicators ({pii_list_str}) vulnerable to MITM interception.",
+                is_verified_exfiltration=True,
+                correlated_static_source=static_sources[0] if static_sources else packet.detected_pii[0]
+            )
+
+        # 5. Check First-Party Whitelist
+        if domain:
+            for fp in first_party:
+                if domain == fp or domain.endswith("." + fp):
+                    return ThreatMatchResult(
+                        classification=ThreatClassification.FIRST_PARTY,
+                        threat_level=ThreatLevel.BENIGN,
+                        domain=domain,
+                        category="Application Backend",
+                        entity="First Party",
+                        reason="Destination belongs to verified first-party app backend.",
+                        is_verified_exfiltration=False
+                    )
+
+        # 6. Check Commercial Tracker & Advertising Networks (Disconnect.me)
+        if domain:
+            tracker_match = self._match_domain_suffix(domain, self.trackers)
+            if tracker_match:
+                matched_domain, meta = tracker_match
+                category = meta.get("category", "Tracking")
+                entity = meta.get("entity", "Third Party")
+                
+                # If static analysis proved this app extracts device identifiers/location,
+                # this confirms verified exfiltration to third-party ad profiling!
+                is_verified = bool(static_sources)
+                reason_suffix = f" Correlated with static source: {static_sources[0]}." if is_verified else ""
+                
+                return ThreatMatchResult(
+                    classification=ThreatClassification.COMMERCIAL_TRACKER,
+                    threat_level=ThreatLevel.MEDIUM if not is_verified else ThreatLevel.HIGH,
+                    domain=domain,
+                    category=category,
+                    entity=entity,
+                    reason=f"Known commercial {category.lower()} tracker ({entity}).{reason_suffix}",
+                    is_verified_exfiltration=is_verified,
+                    correlated_static_source=static_sources[0] if is_verified else None
+                )
+
+        # 7. Unclassified Third-Party Domain
+        return ThreatMatchResult(
+            classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
+            threat_level=ThreatLevel.LOW,
+            domain=domain or packet.dst_ip,
+            category="Unclassified",
+            entity="Third Party",
+            reason="Unclassified external endpoint.",
+            is_verified_exfiltration=False
+        )

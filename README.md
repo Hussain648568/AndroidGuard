@@ -1,9 +1,12 @@
-# 🛡️ AndroidGuard: Resilient Multi-Tier Static Analysis for Android Privacy Auditing
+
+
+# 🛡️ AndroidGuard: On-Device Data Leakage Detection & Privacy Auditing for Benign Android Apps
 
 **Project Code:** F26-081-AndroidGuard  
+**Degree:** BS Cyber Security  
 **Institution:** FAST National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad  
 **Team Members:** Musab & Hussain  
-**Current Milestone:** Mid-Evaluation Defense (Iteration 1: 100% Completed)  
+**Current Milestone:** Iteration 2: On-Device Dynamic Network Auditing (In Progress)  
 
 ---
 
@@ -16,7 +19,7 @@ AndroidGuard is an automated mobile application privacy auditing ecosystem desig
 
 ### Scope Boundaries (Official Proposal Agreement)
 - **Detection Only:** The system is strictly a **data leakage detection tool**, not an active kernel-level intrusion prevention or network blocking system.
-- **Benign Store Applications:** The research scope is bounded to **benign applications available on the Google Play Store** (excluding obscure malware that evades app stores).
+- **Benign Store Applications:** The research scope is bounded to **benign applications available on the Google Play Store** .
 - **Zero-Crash Requirement:** The system must guarantee that security audits never terminate empty-handed or crash due to memory exhaustion.
 
 ---

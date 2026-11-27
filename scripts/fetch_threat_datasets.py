@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""
+AndroidGuard - Threat Intelligence & Tracker Dataset Ingestion
+Downloads, normalizes, and packages commercial tracker datasets and active malware/C2 feeds:
+1. Disconnect.me Services (Commercial Trackers: Ads, Analytics, Social, Fingerprinting)
+2. URLhaus (Abuse.ch) Active Malicious / C2 Domains
+3. Dynamic DNS & Fast-Flux Tunneling Suffixes (Attacker Exfiltration Infrastructure)
+4. Out-of-Band Exfiltration Webhook Bins
+
+Outputs:
+- datasets/trackers/threat_intelligence.json
+- datasets/trackers/threat_intelligence.db (SQLite with indexed lookups)
+"""
+
+import os
+import sys
+import json
+import sqlite3
+import datetime
+import urllib.request
+import re
+
+DATASETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datasets", "trackers")
+JSON_OUTPUT = os.path.join(DATASETS_DIR, "threat_intelligence.json")
+SQLITE_OUTPUT = os.path.join(DATASETS_DIR, "threat_intelligence.db")
+
+# Known Dynamic DNS and tunneling providers abused for data exfiltration
+DYNAMIC_DNS_SUFFIXES = [
+    "duckdns.org",
+    "ngrok.io",
+    "ngrok-free.app",
+    "ngrok.app",
+    "trycloudflare.com",
+    "localtunnel.me",
+    "loca.lt",
+    "serveo.net",
+    "pagekite.me",
+    "dynu.net",
+    "freeddns.org",
+    "freedns.afraid.org",
+    "mooo.com",
+    "portmap.host",
+    "portmap.io",
+    "bore.pub",
+    "playit.gg",
+    "no-ip.com",
+    "no-ip.org",
+    "no-ip.biz",
+    "zapto.org",
+    "hopto.org",
+    "myftp.biz",
+    "myftp.org",
+    "serveftp.com",
+    "ddns.net",
+    "bounceme.net",
+]
+
+# Out-of-band data exfiltration bins & request catchers
+EXFILTRATION_BINS = [
+    "webhook.site",
+    "requestcatcher.com",
+    "pipedream.net",
+    "beeceptor.com",
+    "oastify.com",
+    "burpcollaborator.net",
+    "interactsh.com",
+    "requestbin.com",
+    "hookbin.com",
+]
+
+# Suspicious non-standard ports typically associated with raw exfiltration or backdoors
+SUSPICIOUS_PORTS = [
+    21,    # FTP plaintext
+    23,    # Telnet plaintext
+    1337,  # Common backdoor / CTF
+    4444,  # Metasploit default payload
+    5555,  # ADB port / unauthorized access
+    6667,  # IRC botnet C2
+    8888,  # Plaintext proxy / debug
+    9999,  # Reverse shell
+    31337  # Back Orifice legacy backdoor
+]
+
+# Offline fallback seeds in case remote fetch fails
+OFFLINE_TRACKER_FALLBACK = {
+    "google-analytics.com": {"category": "Analytics", "entity": "Google"},
+    "googletagmanager.com": {"category": "Analytics", "entity": "Google"},
+    "app-measurement.com": {"category": "Analytics", "entity": "Google"},
+    "adservice.google.com": {"category": "Advertising", "entity": "Google"},
+    "pagead2.googlesyndication.com": {"category": "Advertising", "entity": "Google"},
+    "graph.facebook.com": {"category": "Social", "entity": "Meta"},
+    "facebook.net": {"category": "Advertising", "entity": "Meta"},
+    "appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},
+    "app.appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},
+    "adjust.com": {"category": "Analytics", "entity": "Adjust"},
+    "app.adjust.com": {"category": "Analytics", "entity": "Adjust"},
+    "branch.io": {"category": "Analytics", "entity": "Branch"},
+    "api.branch.io": {"category": "Analytics", "entity": "Branch"},
+    "amplitude.com": {"category": "Analytics", "entity": "Amplitude"},
+    "api.amplitude.com": {"category": "Analytics", "entity": "Amplitude"},
+    "flurry.com": {"category": "Analytics", "entity": "Yahoo"},
+    "crashlytics.com": {"category": "Analytics", "entity": "Google"},
+    "inmobi.com": {"category": "Advertising", "entity": "InMobi"},
+    "unityads.unity3d.com": {"category": "Advertising", "entity": "Unity"},
+    "applスマホ.com": {"category": "Advertising", "entity": "AppLovin"},
+    "applovin.com": {"category": "Advertising", "entity": "AppLovin"},
+    "chartboost.com": {"category": "Advertising", "entity": "Chartboost"},
+    "vungle.com": {"category": "Advertising", "entity": "Vungle"},
+    "mopub.com": {"category": "Advertising", "entity": "MoPub"},
+    "ironsrc.com": {"category": "Advertising", "entity": "ironSource"},
+}
+
+OFFLINE_MALWARE_FALLBACK = [
+    "evil-c2-server.duckdns.org",
+    "stealer-exfil.ngrok.io",
+    "malicious-payload-drop.xyz",
+    "botnet-controller.ru",
+    "data-harvest.top",
+]
+
+def fetch_disconnect_trackers() -> dict:
+    """Fetches and normalizes Disconnect.me tracker domain catalog."""
+    url = "https://raw.githubusercontent.com/disconnectme/disconnect-tracking-protection/master/services.json"
+    print(f"[*] Fetching commercial trackers from Disconnect.me ({url})...")
+    trackers = {}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "AndroidGuard-Auditor/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        categories = data.get("categories", {})
+        for cat_name, entity_list in categories.items():
+            for entity_obj in entity_list:
+                for entity_name, url_mapping in entity_obj.items():
+                    for main_url, domain_list in url_mapping.items():
+                        for domain in domain_list:
+                            clean_domain = domain.strip().lower()
+                            if clean_domain:
+                                trackers[clean_domain] = {
+                                    "category": cat_name,
+                                    "entity": entity_name
+                                }
+        print(f"[+] Successfully normalized {len(trackers)} commercial tracker domains from Disconnect.me.")
+    except Exception as e:
+        print(f"[!] Warning: Failed to fetch Disconnect.me live feed ({e}). Using offline baseline.")
+        trackers = OFFLINE_TRACKER_FALLBACK.copy()
+
+    return trackers
+
+
+def fetch_urlhaus_malware() -> list:
+    """Fetches active malware and C2 domains from URLhaus community filter."""
+    url = "https://raw.githubusercontent.com/curbengh/urlhaus-filter/master/urlhaus-filter-domains.txt"
+    print(f"[*] Fetching active malware/C2 domains from URLhaus ({url})...")
+    malware_domains = []
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "AndroidGuard-Auditor/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            content = resp.read().decode("utf-8", errors="ignore")
+
+        for line in content.splitlines():
+            line = line.strip().lower()
+            if not line or line.startswith("#"):
+                continue
+            # Basic validation for domain/hostname
+            if "." in line and not line.startswith("."):
+                malware_domains.append(line)
+
+        print(f"[+] Successfully parsed {len(malware_domains)} active malware C2 domains from URLhaus.")
+    except Exception as e:
+        print(f"[!] Warning: Failed to fetch URLhaus feed ({e}). Using offline baseline.")
+        malware_domains = OFFLINE_MALWARE_FALLBACK.copy()
+
+    return malware_domains
+
+
+def build_sqlite_database(data: dict, db_path: str):
+    """Builds an optimized SQLite database with B-tree indexes for instant lookups."""
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+
+    # 1. Trackers table
+    cur.execute("""
+        CREATE TABLE trackers (
+            domain TEXT PRIMARY KEY,
+            category TEXT NOT NULL,
+            entity TEXT NOT NULL
+        )
+    """)
+    cur.execute("CREATE INDEX idx_trackers_domain ON trackers(domain)")
+
+    tracker_rows = [
+        (domain, info["category"], info["entity"])
+        for domain, info in data["trackers"].items()
+    ]
+    cur.executemany("INSERT OR REPLACE INTO trackers VALUES (?, ?, ?)", tracker_rows)
+
+    # 2. Malware C2 table
+    cur.execute("""
+        CREATE TABLE malware_c2 (
+            domain TEXT PRIMARY KEY
+        )
+    """)
+    cur.execute("CREATE INDEX idx_malware_domain ON malware_c2(domain)")
+
+    malware_rows = [(d,) for d in data["malware_c2_domains"]]
+    cur.executemany("INSERT OR IGNORE INTO malware_c2 VALUES (?)", malware_rows)
+
+    # 3. Dynamic DNS table
+    cur.execute("""
+        CREATE TABLE dynamic_dns (
+            suffix TEXT PRIMARY KEY
+        )
+    """)
+    ddns_rows = [(s,) for s in data["dynamic_dns_suffixes"]]
+    cur.executemany("INSERT OR REPLACE INTO dynamic_dns VALUES (?)", ddns_rows)
+
+    # 4. Metadata table
+    cur.execute("""
+        CREATE TABLE metadata (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+    """)
+    cur.execute("INSERT INTO metadata VALUES ('version', ?)", (data["version"],))
+    cur.execute("INSERT INTO metadata VALUES ('generated_at', ?)", (data["generated_at"],))
+    cur.execute("INSERT INTO metadata VALUES ('tracker_count', ?)", (str(len(tracker_rows)),))
+    cur.execute("INSERT INTO metadata VALUES ('malware_count', ?)", (str(len(malware_rows)),))
+
+    conn.commit()
+    conn.close()
+    print(f"[+] SQLite database successfully built: {db_path} ({os.path.getsize(db_path) / 1024 / 1024:.2f} MB)")
+
+
+def main():
+    os.makedirs(DATASETS_DIR, exist_ok=True)
+
+    print("==================================================================")
+    print(" AndroidGuard Threat Intelligence & Tracker Normalization Pipeline")
+    print("==================================================================")
+
+    trackers = fetch_disconnect_trackers()
+    malware_domains = fetch_urlhaus_malware()
+
+    payload = {
+        "version": "1.0.0",
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "metadata": {
+            "tracker_count": len(trackers),
+            "malware_domain_count": len(malware_domains),
+            "dynamic_dns_count": len(DYNAMIC_DNS_SUFFIXES),
+            "exfiltration_bin_count": len(EXFILTRATION_BINS),
+        },
+        "trackers": trackers,
+        "dynamic_dns_suffixes": DYNAMIC_DNS_SUFFIXES,
+        "exfiltration_bins": EXFILTRATION_BINS,
+        "suspicious_ports": SUSPICIOUS_PORTS,
+        "malware_c2_domains": malware_domains,
+    }
+
+    # Write JSON payload
+    print(f"[*] Writing JSON payload to {JSON_OUTPUT}...")
+    with open(JSON_OUTPUT, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    print(f"[+] JSON output saved: {JSON_OUTPUT} ({os.path.getsize(JSON_OUTPUT) / 1024 / 1024:.2f} MB)")
+
+    # Build SQLite indexed database
+    print(f"[*] Generating indexed SQLite threat database...")
+    build_sqlite_database(payload, SQLITE_OUTPUT)
+
+    print("\n[✓] Threat Intelligence ingestion completed successfully!")
+
+
+if __name__ == "__main__":
+    main()

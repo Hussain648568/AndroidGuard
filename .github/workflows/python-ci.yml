@@ -31,4 +31,4 @@ jobs:
 
     - name: Run Automated Pytest Suites
       run: |
-        pytest fallback_analyzer/tests/ api/tests/ -v --tb=short
+        pytest fallback_analyzer/tests/ api/tests/ dynamic_auditor/tests/ -v --tb=short

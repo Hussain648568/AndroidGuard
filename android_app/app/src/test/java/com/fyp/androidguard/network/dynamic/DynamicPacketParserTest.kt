@@ -1,0 +1,126 @@
+package com.fyp.androidguard.network.dynamic
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.ByteBuffer
+
+class DynamicPacketParserTest {
+
+    private fun buildIpv4Packet(proto: Int, srcIp: ByteArray, dstIp: ByteArray, payload: ByteArray): ByteArray {
+        val totalLen = 20 + payload.size
+        val buffer = ByteBuffer.allocate(totalLen)
+        buffer.put(((4 shl 4) or 5).toByte()) // version 4, IHL 5
+        buffer.put(0.toByte()) // TOS
+        buffer.putShort(totalLen.toShort())
+        buffer.putShort(12345.toShort()) // ID
+        buffer.putShort(0.toShort()) // Flags/Frag
+        buffer.put(64.toByte()) // TTL
+        buffer.put(proto.toByte())
+        buffer.putShort(0.toShort()) // Checksum
+        buffer.put(srcIp)
+        buffer.put(dstIp)
+        buffer.put(payload)
+        return buffer.array()
+    }
+
+    private fun buildUdpDnsQuery(qname: String, qtype: Short = 1): ByteArray {
+        val qnameBytes = mutableListOf<Byte>()
+        for (part in qname.split(".")) {
+            val partBytes = part.toByteArray(Charsets.US_ASCII)
+            qnameBytes.add(partBytes.size.toByte())
+            for (b in partBytes) qnameBytes.add(b)
+        }
+        qnameBytes.add(0.toByte()) // null terminator
+        val qnameArr = qnameBytes.toByteArray()
+
+        val dnsPayloadLen = 12 + qnameArr.size + 4
+        val udpLen = 8 + dnsPayloadLen
+        val buffer = ByteBuffer.allocate(udpLen)
+
+        // UDP Header
+        buffer.putShort(54321.toShort()) // SrcPort
+        buffer.putShort(53.toShort()) // DstPort
+        buffer.putShort(udpLen.toShort())
+        buffer.putShort(0.toShort()) // Checksum
+
+        // DNS Header (12 bytes)
+        buffer.putShort(0x1234.toShort()) // ID
+        buffer.putShort(0x0100.toShort()) // Flags (RD=1)
+        buffer.putShort(1.toShort()) // QDCOUNT
+        buffer.putShort(0.toShort())
+        buffer.putShort(0.toShort())
+        buffer.putShort(0.toShort())
+
+        buffer.put(qnameArr)
+        buffer.putShort(qtype) // QTYPE
+        buffer.putShort(1.toShort()) // QCLASS IN
+
+        return buffer.array()
+    }
+
+    @Test
+    fun testUdpDnsParsing() {
+        val srcIp = byteArrayOf(10, 0, 0, 2)
+        val dstIp = byteArrayOf(8, 8, 8, 8)
+        val udpDns = buildUdpDnsQuery("graph.facebook.com")
+        val packet = buildIpv4Packet(17, srcIp, dstIp, udpDns)
+
+        val parsed = DynamicPacketParser.parse(packet)
+        assertNotNull(parsed)
+        assertEquals(DynamicProtocolType.UDP, parsed?.protocol)
+        assertEquals("10.0.0.2", parsed?.srcIp)
+        assertEquals("8.8.8.8", parsed?.dstIp)
+        assertEquals(53, parsed?.dstPort)
+        assertEquals("graph.facebook.com", parsed?.domain)
+        assertEquals(1, parsed?.dnsQtype)
+    }
+
+    @Test
+    fun testThreatMatcherEvaluation() {
+        val matcher = ThreatIntelligenceMatcher() // uses bundled minimal fallbacks
+        val packet = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "142.250.1.1",
+            srcPort = 40001,
+            dstPort = 443,
+            rawLength = 120,
+            payloadLength = 100,
+            domain = "graph.facebook.com",
+            sni = "graph.facebook.com"
+        )
+
+        // 1. Without static taint
+        val res1 = matcher.evaluatePacket(packet)
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, res1.classification)
+        assertEquals(DynamicThreatLevel.MEDIUM, res1.threatLevel)
+        assertEquals("Meta", res1.entity)
+        assertFalse(res1.isVerifiedExfiltration)
+
+        // 2. With static taint correlation
+        val res2 = matcher.evaluatePacket(packet, staticTaintSources = listOf("TelephonyManager.getDeviceId() -> IMEI"))
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, res2.classification)
+        assertEquals(DynamicThreatLevel.HIGH, res2.threatLevel)
+        assertTrue(res2.isVerifiedExfiltration)
+        assertEquals("TelephonyManager.getDeviceId() -> IMEI", res2.correlatedStaticSource)
+    }
+
+    @Test
+    fun testAttackerDynamicDnsDetection() {
+        val matcher = ThreatIntelligenceMatcher()
+        val packet = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.1",
+            dstIp = "192.0.2.1",
+            srcPort = 40003,
+            dstPort = 443,
+            rawLength = 150,
+            payloadLength = 110,
+            domain = "exfil-stealer.duckdns.org",
+            sni = "exfil-stealer.duckdns.org"
+        )
+        val res = matcher.evaluatePacket(packet)
+        assertEquals(DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE, res.classification)
+        assertEquals(DynamicThreatLevel.CRITICAL, res.threatLevel)
+    }
+}
