@@ -98,11 +98,15 @@ object ReportExporter {
     }
 
     fun exportAndSharePdf(context: Context, appName: String, report: AnalysisReport) {
-        // Attempt to find any matching Dynamic Network Session for unified reporting
+        val file = generateStaticPdfFile(context, appName, report) ?: return
+        sharePdfFile(context, file)
+    }
+
+    fun generateStaticPdfFile(context: Context, appName: String, report: AnalysisReport): File? {
         val dynamicMatch = AuditHistoryManager.getDynamicSessions(context).firstOrNull {
             it.appName.equals(appName, ignoreCase = true)
         }
-        exportUnifiedPdf(
+        return generateUnifiedPdfFile(
             context = context,
             appName = appName,
             packageName = dynamicMatch?.packageName,
@@ -116,8 +120,17 @@ object ReportExporter {
         session: DynamicAuditSessionSummary,
         linkedStaticReport: AnalysisReport? = null
     ) {
+        val file = generateDynamicSessionPdfFile(context, session, linkedStaticReport) ?: return
+        sharePdfFile(context, file)
+    }
+
+    fun generateDynamicSessionPdfFile(
+        context: Context,
+        session: DynamicAuditSessionSummary,
+        linkedStaticReport: AnalysisReport? = null
+    ): File? {
         val staticReport = linkedStaticReport ?: DynamicAuditManager.getStaticReportForPackage(session.packageName)
-        exportUnifiedPdf(
+        return generateUnifiedPdfFile(
             context = context,
             appName = session.appName,
             packageName = session.packageName,
@@ -133,6 +146,53 @@ object ReportExporter {
         staticReport: AnalysisReport?,
         dynamicSession: DynamicAuditSessionSummary?
     ) {
+        val file = generateUnifiedPdfFile(context, appName, packageName, staticReport, dynamicSession) ?: return
+        sharePdfFile(context, file)
+    }
+
+    fun sharePdfFile(context: Context, pdfFile: File) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Save or Share Audit PDF via"))
+        } catch (e: Exception) {
+            Toast.makeText(context, "Failed to share PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openPdfExternally(context: Context, pdfFile: File) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(viewIntent, "Open PDF with"))
+        } catch (e: Exception) {
+            Toast.makeText(context, "No external PDF viewer found; sharing instead.", Toast.LENGTH_SHORT).show()
+            sharePdfFile(context, pdfFile)
+        }
+    }
+
+    fun generateUnifiedPdfFile(
+        context: Context,
+        appName: String,
+        packageName: String?,
+        staticReport: AnalysisReport?,
+        dynamicSession: DynamicAuditSessionSummary?
+    ): File? {
         val pdfDocument = PdfDocument()
 
         val titlePaint = Paint().apply {
@@ -326,27 +386,16 @@ object ReportExporter {
         val safeName = appName.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
         val pdfFile = File(context.cacheDir, "AndroidGuard_${safeName}_Dossier.pdf")
 
-        try {
+        return try {
             FileOutputStream(pdfFile).use { out ->
                 pdfDocument.writeTo(out)
             }
             pdfDocument.close()
-
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                pdfFile
-            )
-
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(shareIntent, "Save or Share Audit PDF via"))
+            pdfFile
         } catch (e: Exception) {
             pdfDocument.close()
-            Toast.makeText(context, "Failed to export PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Failed to generate PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+            null
         }
     }
 }

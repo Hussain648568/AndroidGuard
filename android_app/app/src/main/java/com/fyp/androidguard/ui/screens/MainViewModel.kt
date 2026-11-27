@@ -103,6 +103,13 @@ class MainViewModel : ViewModel() {
         }
     }
 
+    fun saveAndGenerateDynamicPdfFile(context: Context): java.io.File? {
+        val summary = DynamicAuditManager.buildSessionSummary() ?: return null
+        AuditHistoryManager.saveDynamicSession(context, summary)
+        _dynamicHistory.value = AuditHistoryManager.getDynamicSessions(context)
+        return ReportExporter.generateDynamicSessionPdfFile(context, summary)
+    }
+
     fun saveAndExportDynamicPdf(context: Context) {
         val summary = DynamicAuditManager.buildSessionSummary() ?: return
         AuditHistoryManager.saveDynamicSession(context, summary)

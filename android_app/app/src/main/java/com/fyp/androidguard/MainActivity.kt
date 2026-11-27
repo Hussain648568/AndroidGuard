@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Warning
@@ -68,11 +69,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fyp.androidguard.models.AuditHistoryItem
 import com.fyp.androidguard.models.LeakFinding
+import com.fyp.androidguard.network.ApiClient
 import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
 import com.fyp.androidguard.services.ActiveAnalysisJob
 import com.fyp.androidguard.services.AnalysisStateManager
 import com.fyp.androidguard.services.AndroidGuardVpnService
 import com.fyp.androidguard.services.DynamicAuditManager
+import com.fyp.androidguard.ui.components.PdfPreviewDialog
 import com.fyp.androidguard.ui.screens.InstalledApp
 import com.fyp.androidguard.ui.screens.LiveNetworkMonitorScreen
 import com.fyp.androidguard.ui.screens.MainViewModel
@@ -80,6 +83,7 @@ import com.fyp.androidguard.ui.screens.UiState
 import com.fyp.androidguard.ui.theme.AndroidGuardTheme
 import com.fyp.androidguard.utils.ReportExporter
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -169,6 +173,61 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val domainByteStats by viewModel.domainByteStats.collectAsState()
 
     var pendingVpnTarget by remember { mutableStateOf<InstalledApp?>(null) }
+    var previewPdfFile by remember { mutableStateOf<File?>(null) }
+    var showServerDialog by remember { mutableStateOf(false) }
+
+    if (showServerDialog) {
+        var serverInput by remember {
+            mutableStateOf(
+                ApiClient.getConfiguredServer(context).ifBlank { ApiClient.DEFAULT_LAN_HOST }
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showServerDialog = false },
+            title = { Text("Static Server Connection", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "Enter your PC's Wi-Fi IP:Port for real phone Static Scans (Live VPN Monitor works 100% offline without a server).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = serverInput,
+                        onValueChange = { serverInput = it },
+                        label = { Text("Server Host:Port") },
+                        placeholder = { Text(ApiClient.DEFAULT_LAN_HOST) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    ApiClient.setConfiguredServer(context, serverInput)
+                    showServerDialog = false
+                    Toast.makeText(context, "Server updated: $serverInput", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showServerDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    previewPdfFile?.let { pdfFile ->
+        PdfPreviewDialog(
+            pdfFile = pdfFile,
+            onDismiss = { previewPdfFile = null },
+            onShare = { ReportExporter.sharePdfFile(context, pdfFile) },
+            onOpenExternal = { ReportExporter.openPdfExternally(context, pdfFile) }
+        )
+    }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -202,6 +261,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     ) { }
 
     LaunchedEffect(Unit) {
+        ApiClient.init(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
@@ -243,6 +303,11 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                         IconButton(onClick = { viewModel.resetToAppList() }) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                         }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showServerDialog = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Server Settings")
                     }
                 }
             )
@@ -329,7 +394,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                     viewModel.setActiveTab(0)
                                 },
                                 onExportPdf = {
-                                    viewModel.saveAndExportDynamicPdf(context)
+                                    previewPdfFile = viewModel.saveAndGenerateDynamicPdfFile(context)
                                 }
                             )
                             else -> AnalysisHistoryScreen(
@@ -337,7 +402,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 dynamicHistory = dynamicHistoryList,
                                 onOpenReport = { item -> viewModel.openHistoryReport(item) },
                                 onExportDynamicPdf = { session ->
-                                    ReportExporter.exportDynamicSessionPdf(context, session)
+                                    previewPdfFile = ReportExporter.generateDynamicSessionPdfFile(context, session)
                                 },
                                 onShareDynamicText = { session ->
                                     ReportExporter.shareDynamicSessionText(context, session)
@@ -345,7 +410,11 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                             )
                         }
                     }
-                    is UiState.Result -> ResultScreen(state, onBack = { viewModel.resetToAppList() })
+                    is UiState.Result -> ResultScreen(
+                        result = state,
+                        onBack = { viewModel.resetToAppList() },
+                        onPreviewPdf = { file -> previewPdfFile = file }
+                    )
                     is UiState.Error -> ErrorScreen(state.error) { viewModel.resetToAppList() }
                 }
             }
@@ -838,7 +907,7 @@ fun AnalysisHistoryScreen(
                                 ) {
                                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (hasStatic) "Unified PDF" else "Export PDF", fontSize = 12.sp)
+                                    Text(if (hasStatic) "View Unified PDF" else "View PDF", fontSize = 12.sp)
                                 }
                                 OutlinedButton(
                                     onClick = { onShareDynamicText(session) },
@@ -932,7 +1001,11 @@ fun AnalysisHistoryScreen(
 }
 
 @Composable
-fun ResultScreen(result: UiState.Result, onBack: () -> Unit) {
+fun ResultScreen(
+    result: UiState.Result,
+    onBack: () -> Unit,
+    onPreviewPdf: (File) -> Unit = {}
+) {
     val context = LocalContext.current
     val report = result.report
     val leakCount = report.definitive_leaks_count
@@ -1015,9 +1088,12 @@ fun ResultScreen(result: UiState.Result, onBack: () -> Unit) {
                             Icon(Icons.Default.Share, contentDescription = "Share Text", tint = MaterialTheme.colorScheme.primary)
                         }
                         IconButton(onClick = {
-                            ReportExporter.exportAndSharePdf(context, result.appName, report)
+                            val pdfFile = ReportExporter.generateStaticPdfFile(context, result.appName, report)
+                            if (pdfFile != null) {
+                                onPreviewPdf(pdfFile)
+                            }
                         }) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = Color(0xFFD32F2F))
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "View / Export PDF", tint = Color(0xFFD32F2F))
                         }
                     }
                 }
@@ -1120,7 +1196,10 @@ fun ResultScreen(result: UiState.Result, onBack: () -> Unit) {
             ) {
                 OutlinedButton(
                     onClick = {
-                        ReportExporter.exportAndSharePdf(context, result.appName, report)
+                        val pdfFile = ReportExporter.generateStaticPdfFile(context, result.appName, report)
+                        if (pdfFile != null) {
+                            onPreviewPdf(pdfFile)
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -1129,7 +1208,7 @@ fun ResultScreen(result: UiState.Result, onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Export PDF", fontWeight = FontWeight.Bold)
+                    Text("View PDF", fontWeight = FontWeight.Bold)
                 }
 
                 Button(

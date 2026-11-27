@@ -371,7 +371,10 @@ private fun DynamicEventCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = accentColor.copy(alpha = 0.15f)
@@ -380,38 +383,43 @@ private fun DynamicEventCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(13.dp))
+                            Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = badgeLabel,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = accentColor
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     if (event.isVerifiedExfiltration) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = Color(0xFFB71C1C)
                         ) {
                             Text(
-                                text = "VERIFIED EXFILTRATION",
-                                fontSize = 9.sp,
+                                text = "VERIFIED LEAK",
+                                fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                             )
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "$timeStr • ${event.packet.protocol.name}:${event.packet.dstPort}",
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
                     color = MaterialTheme.colorScheme.outline
                 )
             }

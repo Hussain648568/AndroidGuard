@@ -42,6 +42,7 @@ class AnalysisService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ApiClient.init(applicationContext)
         val appName = intent?.getStringExtra(EXTRA_APP_NAME) ?: "Application"
         val packageName = intent?.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
         val sourceDir = intent?.getStringExtra(EXTRA_SOURCE_DIR) ?: ""
