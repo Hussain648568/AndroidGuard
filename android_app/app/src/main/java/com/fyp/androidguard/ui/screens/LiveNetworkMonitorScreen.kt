@@ -156,25 +156,16 @@ fun LiveNetworkMonitorScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 2. Live Telemetry Metrics Row (Trackers & Critical/Leaks cards act as quick filters)
+        // 2. Live Telemetry Metrics Row (derived from deduplicated endpoints so numbers always match cards)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatMiniCard(
-                label = "Packets",
-                value = stats.totalPackets.toString(),
+                label = "Endpoints",
+                value = events.size.toString(),
                 color = MaterialTheme.colorScheme.primary,
                 isSelected = selectedFilter == "ALL",
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { selectedFilter = "ALL" }
-            )
-            StatMiniCard(
-                label = "DNS/TLS",
-                value = "${stats.dnsQueries + stats.tlsConnections}",
-                color = Color(0xFF0288D1),
-                isSelected = false,
                 modifier = Modifier
                     .weight(1f)
                     .clickable { selectedFilter = "ALL" }
@@ -346,12 +337,22 @@ private fun DynamicEventCard(
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val timeStr = timeFormatter.format(Date(event.packet.timestampMs))
 
+    val friendlyClassification = when (event.classification) {
+        DynamicThreatClassification.MALWARE_C2 -> "MALWARE C2 SERVER"
+        DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE -> "SUSPICIOUS SERVER"
+        DynamicThreatClassification.RAW_IP_EXFILTRATION -> "DIRECT IP CONNECTION"
+        DynamicThreatClassification.PLAINTEXT_PII -> "UNENCRYPTED LEAK"
+        DynamicThreatClassification.COMMERCIAL_TRACKER -> "AD / TRACKER"
+        DynamicThreatClassification.UNKNOWN_THIRD_PARTY -> "THIRD-PARTY SERVER"
+        DynamicThreatClassification.FIRST_PARTY -> "APP / SAFE SERVER"
+    }
+
     val (accentColor, badgeLabel, icon) = when (event.threatLevel) {
-        DynamicThreatLevel.CRITICAL -> Triple(Color(0xFFD32F2F), event.classification.name.replace("_", " "), Icons.Default.Error)
-        DynamicThreatLevel.HIGH -> Triple(Color(0xFFE65100), event.classification.name.replace("_", " "), Icons.Default.Warning)
-        DynamicThreatLevel.MEDIUM -> Triple(Color(0xFFF9A825), event.classification.name.replace("_", " "), Icons.Default.Public)
-        DynamicThreatLevel.BENIGN -> Triple(Color(0xFF2E7D32), "FIRST PARTY", Icons.Default.VerifiedUser)
-        DynamicThreatLevel.LOW -> Triple(Color(0xFF546E7A), "THIRD PARTY", Icons.Default.Public)
+        DynamicThreatLevel.CRITICAL -> Triple(Color(0xFFD32F2F), friendlyClassification, Icons.Default.Error)
+        DynamicThreatLevel.HIGH -> Triple(Color(0xFFE65100), friendlyClassification, Icons.Default.Warning)
+        DynamicThreatLevel.MEDIUM -> Triple(Color(0xFFF9A825), friendlyClassification, Icons.Default.Public)
+        DynamicThreatLevel.BENIGN -> Triple(Color(0xFF2E7D32), "APP / SAFE CDN", Icons.Default.VerifiedUser)
+        DynamicThreatLevel.LOW -> Triple(Color(0xFF546E7A), friendlyClassification, Icons.Default.Public)
     }
 
     Card(

@@ -47,6 +47,9 @@ object DynamicAuditManager {
     val domainByteStats: StateFlow<Map<String, Pair<Long, Long>>> = _domainByteStats
     @Volatile private var lastByteEmitMs = 0L
 
+    // Single source of truth for unique observed endpoints in the active session
+    private val uniqueEndpointsMap = LinkedHashMap<String, DynamicAuditResult>()
+
     // Package -> List of static taint source descriptions & full report
     private val staticSourcesCache = ConcurrentHashMap<String, List<String>>()
     private val staticReportCache = ConcurrentHashMap<String, AnalysisReport>()
@@ -54,16 +57,57 @@ object DynamicAuditManager {
     // First-party domain hints derived from packageName (e.g., com.whatsapp -> whatsapp.com)
     private val firstPartyHints = mutableListOf<String>()
 
+    private val networkSinkKeywords = listOf(
+        "httpurlconnection", "okhttp", "retrofit", "url;->openconnection",
+        "socket", "webview", "outputstream", "dataoutputstream",
+        "httpclient", "httppost", "httpget", "write(", "append(", "sendtextmessage"
+    )
+
+    private fun isNetworkSink(sig: String): Boolean {
+        val lower = sig.lowercase()
+        if (lower.contains("intent;->setaction") ||
+            lower.contains("sharedpreferences") ||
+            lower.contains("printstacktrace") ||
+            lower.contains("util/log;") ||
+            lower.contains("basebundle")
+        ) {
+            return false
+        }
+        return networkSinkKeywords.any { lower.contains(it) }
+    }
+
+    private fun describePlainPrivacySource(sig: String, rawCat: String?): String? {
+        val lower = sig.lowercase()
+        return when {
+            lower.contains("telephony") || lower.contains("getdeviceid") || lower.contains("getimei") ||
+                lower.contains("getsubscriberid") || lower.contains("getsimserial") -> "Device Hardware ID (IMEI / SIM)"
+            lower.contains("location") || lower.contains("getlatitude") || lower.contains("getlongitude") -> "GPS Location Data"
+            lower.contains("contact") -> "Contacts List"
+            lower.contains("account") -> "Device Account / Email Info"
+            lower.contains("wifi") || lower.contains("macaddress") || lower.contains("bluetooth") -> "Wi-Fi / MAC Identifier"
+            lower.contains("advertisingid") || lower.contains("settings\$secure") -> "Advertising / Android ID"
+            lower.contains("audiorecord") || lower.contains("mediarecorder") || lower.contains("camera") -> "Camera / Microphone Input"
+            lower.contains("clipboard") -> "Clipboard Text"
+            lower.contains("cursor;->getstring") || lower.contains("contentresolver") -> "Stored App Database / User Records"
+            lower.contains("fileinputstream") || lower.contains("externalstorage") -> "Device Files & Storage"
+            rawCat != null && !rawCat.equals("UNKNOWN", ignoreCase = true) && !rawCat.equals("TAINT_SOURCE", ignoreCase = true) -> rawCat
+            else -> null
+        }
+    }
+
     fun registerStaticReport(packageName: String, report: AnalysisReport) {
         staticReportCache[packageName] = report
-        val sources = report.findings.mapNotNull { finding ->
-            val src = finding.source ?: return@mapNotNull null
-            val cat = src.category ?: "Sensitive Data"
-            val sig = src.target_signature ?: src.method ?: src.className ?: return@mapNotNull cat
-            "$cat ($sig)"
+        val networkPrivacySources = report.findings.mapNotNull { finding ->
+            val srcSig = finding.source?.target_signature ?: finding.source?.method ?: return@mapNotNull null
+            val snkSig = finding.sink?.target_signature ?: finding.sink?.method ?: return@mapNotNull null
+            if (!isNetworkSink(snkSig)) return@mapNotNull null
+            describePlainPrivacySource(srcSig, finding.source?.category)
         }.distinct()
-        if (sources.isNotEmpty()) {
-            staticSourcesCache[packageName] = sources
+
+        if (networkPrivacySources.isNotEmpty()) {
+            staticSourcesCache[packageName] = networkPrivacySources
+        } else {
+            staticSourcesCache.remove(packageName)
         }
     }
 
@@ -79,9 +123,11 @@ object DynamicAuditManager {
 
     fun getFirstPartyHints(): List<String> = firstPartyHints.toList()
 
+    @Synchronized
     fun startSession(packageName: String, appName: String) {
         _targetPackageName.value = packageName
         _targetAppName.value = appName
+        uniqueEndpointsMap.clear()
         _capturedEvents.value = emptyList()
         _stats.value = DynamicPacketStats()
         byteTotalsMap.clear()
@@ -101,7 +147,9 @@ object DynamicAuditManager {
         emitByteSnapshot(force = true)
     }
 
+    @Synchronized
     fun clearSession() {
+        uniqueEndpointsMap.clear()
         _capturedEvents.value = emptyList()
         _stats.value = DynamicPacketStats()
         byteTotalsMap.clear()
@@ -132,55 +180,62 @@ object DynamicAuditManager {
         _domainByteStats.value = snapshot
     }
 
-    @Synchronized
-    fun recordEvent(result: DynamicAuditResult) {
-        val currentStats = _stats.value
-        val packet = result.packet
-
-        val isDns = packet.protocol == DynamicProtocolType.UDP && (packet.dstPort == 53 || packet.srcPort == 53)
-        val isTls = packet.sni != null
-        val isTracker = result.classification == DynamicThreatClassification.COMMERCIAL_TRACKER
-        val isCritical = result.threatLevel == DynamicThreatLevel.CRITICAL || result.threatLevel == DynamicThreatLevel.HIGH
-        val isVerified = result.isVerifiedExfiltration
-
-        _stats.value = currentStats.copy(
-            totalPackets = currentStats.totalPackets + 1,
-            dnsQueries = currentStats.dnsQueries + if (isDns) 1 else 0,
-            tlsConnections = currentStats.tlsConnections + if (isTls) 1 else 0,
-            trackerCount = currentStats.trackerCount + if (isTracker) 1 else 0,
-            criticalAlerts = currentStats.criticalAlerts + if (isCritical) 1 else 0,
-            verifiedExfiltrationCount = currentStats.verifiedExfiltrationCount + if (isVerified) 1 else 0
-        )
-
-        // Only log meaningful flows: packets with an extracted domain (DNS/SNI/HTTP) or HIGH/CRITICAL alerts
-        if (packet.domain != null || isCritical) {
-            val currentList = _capturedEvents.value
-            // Avoid flooding the feed with identical domain+classification duplicates within 5 seconds
-            val recentDuplicate = currentList.take(20).any {
-                it.domain == result.domain &&
-                    it.classification == result.classification &&
-                    (result.packet.timestampMs - it.packet.timestampMs) < 5000L
-            }
-            if (!recentDuplicate) {
-                val updated = listOf(result) + currentList.take(299)
-                _capturedEvents.value = updated
-            }
+    private fun threatRank(result: DynamicAuditResult): Int {
+        val base = when (result.threatLevel) {
+            DynamicThreatLevel.CRITICAL -> 50
+            DynamicThreatLevel.HIGH -> 40
+            DynamicThreatLevel.MEDIUM -> 30
+            DynamicThreatLevel.LOW -> 20
+            DynamicThreatLevel.BENIGN -> 10
         }
+        val verifiedBonus = if (result.isVerifiedExfiltration) 100 else 0
+        val tlsOrHttpBonus = if (result.packet.dstPort != 53 && result.packet.srcPort != 53) 5 else 0
+        return base + verifiedBonus + tlsOrHttpBonus
     }
 
+    @Synchronized
+    fun recordEvent(result: DynamicAuditResult) {
+        val packet = result.packet
+        val isCritical = result.threatLevel == DynamicThreatLevel.CRITICAL || result.threatLevel == DynamicThreatLevel.HIGH
+
+        // Only track meaningful endpoints: resolved domain flows (DNS/SNI/HTTP) or HIGH/CRITICAL IP alerts
+        if (packet.domain == null && !isCritical) return
+
+        val endpointKey = (result.domain ?: packet.dstIp).lowercase()
+        val existing = uniqueEndpointsMap[endpointKey]
+        val chosen = if (existing == null || threatRank(result) >= threatRank(existing)) {
+            result
+        } else {
+            existing
+        }
+        // Re-insert so the most recently active/updated endpoints stay at the top of the reversed feed
+        uniqueEndpointsMap.remove(endpointKey)
+        uniqueEndpointsMap[endpointKey] = chosen
+
+        val snapshotList = uniqueEndpointsMap.values.toList()
+        _capturedEvents.value = snapshotList.reversed()
+
+        _stats.value = DynamicPacketStats(
+            totalPackets = snapshotList.size,
+            dnsQueries = snapshotList.count { it.packet.protocol == DynamicProtocolType.UDP && (it.packet.dstPort == 53 || it.packet.srcPort == 53) },
+            tlsConnections = snapshotList.count { it.packet.sni != null },
+            trackerCount = snapshotList.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER },
+            criticalAlerts = snapshotList.count { it.threatLevel == DynamicThreatLevel.CRITICAL || it.threatLevel == DynamicThreatLevel.HIGH },
+            verifiedExfiltrationCount = snapshotList.count { it.isVerifiedExfiltration }
+        )
+    }
+
+    @Synchronized
     fun buildSessionSummary(): DynamicAuditSessionSummary? {
         val pkg = _targetPackageName.value ?: return null
         val appName = _targetAppName.value ?: pkg
-        val currentStats = _stats.value
-        val events = _capturedEvents.value
+        val snapshotList = uniqueEndpointsMap.values.toList()
         val byteSnap = _domainByteStats.value
 
         val totalSent = byteSnap.values.sumOf { it.first }
         val totalRecv = byteSnap.values.sumOf { it.second }
 
-        // Deduplicate by domain+classification so report summarizes unique external endpoints cleanly
-        val distinctFlows = events
-            .distinctBy { "${(it.domain ?: it.packet.dstIp).lowercase()}_${it.classification.name}" }
+        val distinctFlows = snapshotList
             .sortedWith(
                 compareByDescending<DynamicAuditResult> { it.isVerifiedExfiltration }
                     .thenBy {
@@ -213,15 +268,16 @@ object DynamicAuditManager {
                 )
             }
 
+        val currentStats = _stats.value
         return DynamicAuditSessionSummary(
             appName = appName,
             packageName = pkg,
             timestampMs = System.currentTimeMillis(),
-            totalPackets = currentStats.totalPackets,
+            totalPackets = distinctFlows.size,
             dnsTlsCount = currentStats.dnsQueries + currentStats.tlsConnections,
-            trackerCount = currentStats.trackerCount,
-            criticalAlertsCount = currentStats.criticalAlerts,
-            verifiedExfiltrationCount = currentStats.verifiedExfiltrationCount,
+            trackerCount = distinctFlows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name },
+            criticalAlertsCount = distinctFlows.count { it.threatLevel == DynamicThreatLevel.CRITICAL.name || it.threatLevel == DynamicThreatLevel.HIGH.name },
+            verifiedExfiltrationCount = distinctFlows.count { it.isVerifiedExfiltration },
             totalBytesSent = totalSent,
             totalBytesReceived = totalRecv,
             flows = distinctFlows

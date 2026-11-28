@@ -198,7 +198,7 @@ def test_strict_dns_tunneling_detection(matcher):
     assert res_tunnel.classification == ThreatClassification.SUSPICIOUS_INFRASTRUCTURE
     assert res_tunnel.threat_level == ThreatLevel.HIGH
 
-    # Normal Google CDN/DNS shard (21 char label) -> NOT flagged as DNS tunneling
+    # Normal Google CDN/DNS shard (21 char label) -> NOT flagged as DNS tunneling or tracker leak
     normal_shard = ParsedPacket(
         protocol=ProtocolType.UDP,
         src_ip="10.0.0.1",
@@ -211,7 +211,9 @@ def test_strict_dns_tunneling_detection(matcher):
         dns_qtype=1
     )
     res_normal = matcher.evaluate_packet(normal_shard)
-    assert res_normal.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_normal.classification != ThreatClassification.SUSPICIOUS_INFRASTRUCTURE
+    assert res_normal.threat_level == ThreatLevel.LOW
+    assert not res_normal.is_verified_exfiltration
 
 
 def test_unknown_third_party_with_static_taint_promotion(matcher):

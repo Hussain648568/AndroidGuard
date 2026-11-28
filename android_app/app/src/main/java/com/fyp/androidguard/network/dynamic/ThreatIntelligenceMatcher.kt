@@ -14,6 +14,16 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
     private val dynamicDnsList = mutableListOf<String>()
     private val exfilBinsList = mutableListOf<String>()
     private val suspiciousPortsSet = mutableSetOf(21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337)
+    private val benignCdnDomains = setOf(
+        "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
+        "lh3.googleusercontent.com", "lh4.googleusercontent.com",
+        "lh5.googleusercontent.com", "lh6.googleusercontent.com",
+        "redirector.gvt1.com", "redirector.gvt1-cn.com"
+    )
+
+    private fun isBenignContentCategory(category: String): Boolean {
+        return category.equals("Content", ignoreCase = true)
+    }
 
     init {
         loadIntelligenceCatalog()
@@ -188,13 +198,44 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             }
         }
 
+        // 5b. Benign Static Font / Image / System Asset CDNs
+        if (domain != null && benignCdnDomains.contains(domain)) {
+            return DynamicAuditResult(
+                packet = packet,
+                classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
+                threatLevel = DynamicThreatLevel.LOW,
+                domain = domain,
+                category = "Static Asset / Font CDN",
+                entity = "Content Delivery",
+                reason = "Fetches standard fonts, images, or app media assets.",
+                isVerifiedExfiltration = false
+            )
+        }
+
         // 6. Commercial Trackers & Ad Networks (Disconnect.me + EasyPrivacy Suffix Matching)
         if (domain != null) {
             val trackerMatch = matchDomainSuffix(domain)
             if (trackerMatch != null) {
                 val (_, meta) = trackerMatch
+                if (isBenignContentCategory(meta.category) && matchSetSuffix(domain, easyprivacySet) == null) {
+                    return DynamicAuditResult(
+                        packet = packet,
+                        classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
+                        threatLevel = DynamicThreatLevel.LOW,
+                        domain = domain,
+                        category = "Content / Cloud Service",
+                        entity = meta.entity,
+                        reason = "Connects to ${meta.entity} cloud/content service.",
+                        isVerifiedExfiltration = false
+                    )
+                }
+
                 val isVerified = staticTaintSources.isNotEmpty()
-                val reasonSuffix = if (isVerified) " Correlated with static source: ${staticTaintSources.first()}." else ""
+                val reasonText = if (isVerified) {
+                    "Sends network requests to ${meta.entity} (${meta.category}). App code also accesses ${staticTaintSources.first()}."
+                } else {
+                    "Contacts ${meta.entity} ${meta.category.lowercase()} network (commonly used for ads or analytics)."
+                }
 
                 return DynamicAuditResult(
                     packet = packet,
@@ -203,7 +244,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     domain = domain,
                     category = meta.category,
                     entity = meta.entity,
-                    reason = "Known commercial ${meta.category.lowercase()} tracker (${meta.entity}).$reasonSuffix",
+                    reason = reasonText,
                     isVerifiedExfiltration = isVerified,
                     correlatedStaticSource = staticTaintSources.firstOrNull()
                 )
@@ -212,7 +253,11 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             val epMatch = matchSetSuffix(domain, easyprivacySet)
             if (epMatch != null) {
                 val isVerified = staticTaintSources.isNotEmpty()
-                val reasonSuffix = if (isVerified) " Correlated with static source: ${staticTaintSources.first()}." else ""
+                val reasonText = if (isVerified) {
+                    "Contacts known tracking service ($epMatch). App code accesses ${staticTaintSources.first()}."
+                } else {
+                    "Contacts known tracking/telemetry domain ($epMatch)."
+                }
 
                 return DynamicAuditResult(
                     packet = packet,
@@ -220,24 +265,24 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     threatLevel = if (isVerified) DynamicThreatLevel.HIGH else DynamicThreatLevel.MEDIUM,
                     domain = domain,
                     category = "Privacy / Telemetry",
-                    entity = "EasyPrivacy Filter",
-                    reason = "Known tracking/telemetry domain via EasyPrivacy ($epMatch).$reasonSuffix",
+                    entity = "Tracking Network",
+                    reason = reasonText,
                     isVerifiedExfiltration = isVerified,
                     correlatedStaticSource = staticTaintSources.firstOrNull()
                 )
             }
         }
 
-        // 7. Unclassified Third Party (Promote if Static Taint Exists)
+        // 7. Unclassified Third Party (Promote only when real privacy-to-network taint exists)
         if (domain != null && staticTaintSources.isNotEmpty()) {
             return DynamicAuditResult(
                 packet = packet,
                 classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
                 threatLevel = DynamicThreatLevel.MEDIUM,
                 domain = domain,
-                category = "Undeclared Endpoint + Static Leak",
-                entity = "Third Party",
-                reason = "App accesses sensitive data statically (${staticTaintSources.first()}) and connects to undeclared external endpoint.",
+                category = "External Endpoint + Privacy Flow",
+                entity = "External Server",
+                reason = "Connects to external server while app code reads ${staticTaintSources.first()}.",
                 isVerifiedExfiltration = true,
                 correlatedStaticSource = staticTaintSources.first()
             )

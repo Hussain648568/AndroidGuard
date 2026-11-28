@@ -69,6 +69,12 @@ class ThreatMatcher:
         self.dynamic_dns_suffixes: List[str] = []
         self.exfiltration_bins: List[str] = []
         self.suspicious_ports: Set[int] = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
+        self.benign_cdn_domains: Set[str] = {
+            "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
+            "lh3.googleusercontent.com", "lh4.googleusercontent.com",
+            "lh5.googleusercontent.com", "lh6.googleusercontent.com",
+            "redirector.gvt1.com", "redirector.gvt1-cn.com"
+        }
 
         if dataset_path and os.path.exists(dataset_path):
             if dataset_path.endswith(".json"):
@@ -287,6 +293,18 @@ class ThreatMatcher:
                         is_verified_exfiltration=False
                     )
 
+        # 5b. Benign Static Font / Image / System Asset CDNs
+        if domain and domain in self.benign_cdn_domains:
+            return ThreatMatchResult(
+                classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
+                threat_level=ThreatLevel.LOW,
+                domain=domain,
+                category="Static Asset / Font CDN",
+                entity="Content Delivery",
+                reason="Fetches standard fonts, images, or app media assets.",
+                is_verified_exfiltration=False
+            )
+
         # 6. Check Commercial Tracker & Advertising Networks (Disconnect.me + EasyPrivacy)
         if domain:
             tracker_match = self._match_domain_suffix(domain, self.trackers)
@@ -294,9 +312,24 @@ class ThreatMatcher:
                 matched_domain, meta = tracker_match
                 category = meta.get("category", "Tracking")
                 entity = meta.get("entity", "Third Party")
-                
+
+                if category.lower() == "content" and not self._match_set_suffix(domain, self.easyprivacy):
+                    return ThreatMatchResult(
+                        classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
+                        threat_level=ThreatLevel.LOW,
+                        domain=domain,
+                        category="Content / Cloud Service",
+                        entity=entity,
+                        reason=f"Connects to {entity} cloud/content service.",
+                        is_verified_exfiltration=False
+                    )
+
                 is_verified = bool(static_sources)
-                reason_suffix = f" Correlated with static source: {static_sources[0]}." if is_verified else ""
+                reason_text = (
+                    f"Sends network requests to {entity} ({category}). App code also accesses {static_sources[0]}."
+                    if is_verified else
+                    f"Contacts {entity} {category.lower()} network (commonly used for ads or analytics)."
+                )
                 
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
@@ -304,7 +337,7 @@ class ThreatMatcher:
                     domain=domain,
                     category=category,
                     entity=entity,
-                    reason=f"Known commercial {category.lower()} tracker ({entity}).{reason_suffix}",
+                    reason=reason_text,
                     is_verified_exfiltration=is_verified,
                     correlated_static_source=static_sources[0] if is_verified else None
                 )

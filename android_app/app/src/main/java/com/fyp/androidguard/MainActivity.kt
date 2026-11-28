@@ -171,6 +171,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val capturedNetworkEvents by viewModel.capturedNetworkEvents.collectAsState()
     val dynamicPacketStats by viewModel.dynamicPacketStats.collectAsState()
     val domainByteStats by viewModel.domainByteStats.collectAsState()
+    val isServerConnected by viewModel.isServerConnected.collectAsState()
 
     var pendingVpnTarget by remember { mutableStateOf<InstalledApp?>(null) }
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
@@ -207,7 +208,8 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                 Button(onClick = {
                     ApiClient.setConfiguredServer(context, serverInput)
                     showServerDialog = false
-                    Toast.makeText(context, "Server updated: $serverInput", Toast.LENGTH_SHORT).show()
+                    viewModel.checkServerStatus()
+                    Toast.makeText(context, "Server settings saved — rechecking connection", Toast.LENGTH_SHORT).show()
                 }) {
                     Text("Save")
                 }
@@ -262,6 +264,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         ApiClient.init(context)
+        viewModel.checkServerStatus()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
@@ -361,6 +364,9 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 activeJob = activeJob,
                                 historyList = historyList,
                                 activeVpnPackage = if (isVpnMonitoring) vpnTargetPackageName else null,
+                                isServerConnected = isServerConnected,
+                                onRetryServerCheck = { viewModel.checkServerStatus() },
+                                onOpenServerSettings = { showServerDialog = true },
                                 onAppSelected = { app ->
                                     viewModel.startBackgroundAnalysis(context, app)
                                     Toast.makeText(
@@ -452,6 +458,9 @@ fun AppListScreen(
     activeJob: ActiveAnalysisJob?,
     historyList: List<AuditHistoryItem>,
     activeVpnPackage: String? = null,
+    isServerConnected: Boolean? = null,
+    onRetryServerCheck: () -> Unit = {},
+    onOpenServerSettings: () -> Unit = {},
     onAppSelected: (InstalledApp) -> Unit,
     onViewHistoryReport: (AuditHistoryItem) -> Unit,
     onStartLiveMonitor: (InstalledApp) -> Unit = {}
@@ -470,6 +479,66 @@ fun AppListScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Static Server Connection Status Pill (no raw IP shown inline)
+            val statusBg = when (isServerConnected) {
+                true -> Color(0xFFE8F5E9)
+                false -> Color(0xFFFFEBEE)
+                null -> Color(0xFFE3F2FD)
+            }
+            val statusTint = when (isServerConnected) {
+                true -> Color(0xFF2E7D32)
+                false -> Color(0xFFC62828)
+                null -> Color(0xFF1565C0)
+            }
+            val statusLabel = when (isServerConnected) {
+                true -> "Server Connected"
+                false -> "Server Offline • Tap to configure or retry"
+                null -> "Checking Server Connection..."
+            }
+            Surface(
+                onClick = { if (isServerConnected == false) onOpenServerSettings() else onRetryServerCheck() },
+                color = statusBg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(statusTint)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = statusLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusTint
+                        )
+                    }
+                    IconButton(
+                        onClick = onRetryServerCheck,
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Recheck Server",
+                            tint = statusTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
             // Active Background Analysis Banner Card
             if (activeJob != null) {
                 Card(
@@ -881,14 +950,16 @@ fun AnalysisHistoryScreen(
                                             }
                                         }
                                     }
+                                    val trackerCount = session.flows.count { it.classification == "COMMERCIAL_TRACKER" }
+                                    val criticalCount = session.flows.count { it.threatLevel == "CRITICAL" || it.threatLevel == "HIGH" }
                                     Text(
-                                        text = "${session.flows.size} Endpoints • ${session.trackerCount} Trackers • ${session.criticalAlertsCount} Critical",
+                                        text = "${session.flows.size} Endpoints • $trackerCount Trackers • $criticalCount Critical",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (hasAlerts) Color(0xFFD32F2F) else Color(0xFF1565C0),
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "$dateStr • ${session.totalPackets} packets",
+                                        text = if (hasStatic) "$dateStr • Unified Privacy Audit" else "$dateStr • Live Network Audit",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.outline
                                     )

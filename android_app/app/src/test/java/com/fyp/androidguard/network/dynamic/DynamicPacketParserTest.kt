@@ -170,7 +170,7 @@ class DynamicPacketParserTest {
         )
         val epRes = matcher.evaluatePacket(epPacket)
         assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, epRes.classification)
-        assertEquals("EasyPrivacy Filter", epRes.entity)
+        assertEquals("Tracking Network", epRes.entity)
 
         // 2. Strict DNS Tunneling (>50 char label)
         val longLabel = "b".repeat(55) + ".custom-exfil.org"

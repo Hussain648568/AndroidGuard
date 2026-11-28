@@ -101,13 +101,17 @@ OFFLINE_TRACKER_FALLBACK = {
     "flurry.com": {"category": "Analytics", "entity": "Yahoo"},
     "crashlytics.com": {"category": "Analytics", "entity": "Google"},
     "inmobi.com": {"category": "Advertising", "entity": "InMobi"},
-    "unityads.unity3d.com": {"category": "Advertising", "entity": "Unity"},
-    "applスマホ.com": {"category": "Advertising", "entity": "AppLovin"},
+    "unityads.unity3d.com": {"category": "Advertising", "entity": "Unity Ads"},
+    "unity3d.com": {"category": "Advertising", "entity": "Unity Ads"},
+    "liftoff.io": {"category": "Advertising", "entity": "Liftoff Mobile"},
+    "liftoff-creatives.io": {"category": "Advertising", "entity": "Liftoff Mobile"},
     "applovin.com": {"category": "Advertising", "entity": "AppLovin"},
     "chartboost.com": {"category": "Advertising", "entity": "Chartboost"},
-    "vungle.com": {"category": "Advertising", "entity": "Vungle"},
+    "vungle.com": {"category": "Advertising", "entity": "Vungle / Liftoff"},
     "mopub.com": {"category": "Advertising", "entity": "MoPub"},
     "ironsrc.com": {"category": "Advertising", "entity": "ironSource"},
+    "pangle.io": {"category": "Advertising", "entity": "ByteDance Pangle"},
+    "startappservice.com": {"category": "Advertising", "entity": "Start.io"},
 }
 
 OFFLINE_MALWARE_FALLBACK = [
@@ -144,6 +148,11 @@ def fetch_disconnect_trackers() -> dict:
     except Exception as e:
         print(f"[!] Warning: Failed to fetch Disconnect.me live feed ({e}). Using offline baseline.")
         trackers = OFFLINE_TRACKER_FALLBACK.copy()
+
+    # Ensure core mobile ad SDK domains are always present
+    for dom, meta in OFFLINE_TRACKER_FALLBACK.items():
+        if dom not in trackers:
+            trackers[dom] = meta
 
     return trackers
 

@@ -58,8 +58,20 @@ class MainViewModel : ViewModel() {
     private val _activeTab = MutableStateFlow(0) // 0 = Apps, 1 = Live Monitor, 2 = History
     val activeTab: StateFlow<Int> = _activeTab
 
+    // null = checking, true = connected, false = offline
+    private val _isServerConnected = MutableStateFlow<Boolean?>(null)
+    val isServerConnected: StateFlow<Boolean?> = _isServerConnected
+
     fun setActiveTab(tab: Int) {
         _activeTab.value = tab
+    }
+
+    fun checkServerStatus() {
+        _isServerConnected.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = com.fyp.androidguard.network.ApiClient.checkServerConnection()
+            _isServerConnected.value = ok
+        }
     }
 
     // Live Network Auditing States

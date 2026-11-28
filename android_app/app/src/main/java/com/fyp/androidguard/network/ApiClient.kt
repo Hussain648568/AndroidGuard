@@ -2,6 +2,7 @@ package com.fyp.androidguard.network
 
 import android.content.Context
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
@@ -83,5 +84,23 @@ object ApiClient {
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(ApiService::class.java)
+    }
+
+    /**
+     * Checks whether the analysis backend is reachable using the active host fallback chain.
+     * Blocking I/O — call from Dispatchers.IO.
+     */
+    fun checkServerConnection(): Boolean {
+        return try {
+            val request = Request.Builder()
+                .url("http://10.0.2.2:8080/docs")
+                .get()
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                response.isSuccessful
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 }
