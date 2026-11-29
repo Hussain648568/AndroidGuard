@@ -406,7 +406,21 @@ object ReportExporter {
             style = Paint.Style.FILL
         }
         val staticCoverageText = staticReport?.let { buildStaticCoverageSummary(it) }
-        val coverageLines = staticCoverageText?.let { wrapText("Static coverage: $it", 82) } ?: emptyList()
+        val coverageLines = mutableListOf<String>()
+        if (staticCoverageText != null) {
+            coverageLines.addAll(wrapText("Static coverage: $staticCoverageText", 82))
+        }
+        staticReport?.let { rep ->
+            if (rep.static_sources_by_category != null || rep.findings.isNotEmpty()) {
+                val (identified, netTotal, unknown) = DynamicAuditManager.summarizeNetworkSources(rep)
+                coverageLines.addAll(
+                    wrapText(
+                        "Static sources: $identified of $netTotal network-sink paths have an identified sensitive source (UNKNOWN=$unknown)",
+                        82
+                    )
+                )
+            }
+        }
         val targetBoxHeight = 54f + (coverageLines.size * 12f)
         canvas.drawRoundRect(36f, y, 559f, y + targetBoxHeight, 6f, 6f, targetBoxPaint)
         canvas.drawText("TARGET APPLICATION: $appName", 48f, y + 20f, headerPaint)

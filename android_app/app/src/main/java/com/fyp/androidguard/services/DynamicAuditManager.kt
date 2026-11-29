@@ -109,6 +109,24 @@ object DynamicAuditManager {
         "Device Files & Storage"
     )
 
+    fun summarizeNetworkSources(report: AnalysisReport): Triple<Int, Int, Int> {
+        report.static_sources_by_category?.let {
+            return Triple(it.identified_sensitive_paths, it.network_sink_paths, it.UNKNOWN)
+        }
+        var netTotal = 0
+        var identified = 0
+        for (finding in report.findings) {
+            val srcSig = finding.source?.target_signature ?: finding.source?.method ?: continue
+            val snkSig = finding.sink?.target_signature ?: finding.sink?.method ?: continue
+            if (!isNetworkSink(snkSig)) continue
+            netTotal++
+            if (describePlainPrivacySource(srcSig, finding.source?.category) != null) {
+                identified++
+            }
+        }
+        return Triple(identified, netTotal, netTotal - identified)
+    }
+
     fun registerStaticReport(packageName: String, report: AnalysisReport) {
         staticReportCache[packageName] = report
         val networkPrivacySources = report.findings.mapNotNull { finding ->

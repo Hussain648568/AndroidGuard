@@ -49,6 +49,17 @@ data class RiskAssessment(
     val recommendation: String = ""
 )
 
+data class StaticSourcesByCategory(
+    val total_findings: Int = 0,
+    val network_sink_paths: Int = 0,
+    val identified_sensitive_paths: Int = 0,
+    val mapped: Int = 0,
+    val UNKNOWN: Int = 0,
+    val all_findings_mapped: Int = 0,
+    val all_findings_UNKNOWN: Int = 0,
+    val categories: Map<String, Int> = emptyMap()
+)
+
 data class AnalysisReport(
     val apk_path: String? = null,
     val status: String? = null,
@@ -61,6 +72,7 @@ data class AnalysisReport(
     val configured_timeout_seconds: Int? = null,
     val static_coverage: String? = null,
     val static_coverage_reason: String? = null,
+    val static_sources_by_category: StaticSourcesByCategory? = null,
     val blind_spots: List<FindingNode> = emptyList(),
     val risk_assessment: RiskAssessment? = null,
     val findings: List<LeakFinding> = emptyList()

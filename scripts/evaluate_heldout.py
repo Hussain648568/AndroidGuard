@@ -3,7 +3,7 @@ Offline held-out evaluation script for frozen ThreatMatcher rules ("static endpo
 
 Extracts candidate HTTPS/HTTP hostnames from DEX bytecode and JS/Flutter bundles,
 filters out detectable documentation/comment/schema URLs, derives first-party hints
-using the exact same reverse-DNS TLD set as DynamicAuditManager.kt, and exports
+using the shared reverse-DNS helper matching DynamicAuditManager.kt, and exports
 the full per-host classification table across all evaluated APKs to CSV.
 """
 
@@ -15,18 +15,22 @@ import os
 import re
 import sys
 import zipfile
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from api.coverage import inspect_apk_frameworks
+from api.coverage import (
+    SOURCE_PRIORITY_ORDER,
+    describe_plain_privacy_source,
+    inspect_apk_frameworks,
+    is_network_sink,
+    summarize_static_sources_by_category,
+)
+from dynamic_auditor.first_party import REVERSE_DNS_TOP_TLDS, derive_first_party_hints
 from dynamic_auditor.packet_parser import ParsedPacket, ProtocolType
 from dynamic_auditor.threat_matcher import ThreatClassification, ThreatLevel, ThreatMatcher
-
-# Exact reverse-DNS TLD parity with DynamicAuditManager.startSession() (lines 155-159)
-REVERSE_DNS_TOP_TLDS = ("com", "org", "net", "io", "co", "pk", "ru", "tech", "app")
 
 URL_HOST_RE = re.compile(rb"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 
@@ -64,35 +68,6 @@ _DOC_EXACT_OR_SUFFIX_DOMAINS = (
 
 _DOC_PREFIXES = ("docs.", "doc.", "developer.", "developers.")
 
-_NETWORK_SINK_KEYWORDS = (
-    "httpurlconnection", "okhttp", "retrofit", "url;->openconnection",
-    "socket", "webview", "outputstream", "dataoutputstream",
-    "httpclient", "httppost", "httpget", "write(", "append(", "sendtextmessage",
-)
-
-_SOURCE_PRIORITY_ORDER = [
-    "Device Hardware ID (IMEI / SIM)",
-    "GPS Location Data",
-    "Contacts List",
-    "Device Account / Email Info",
-    "Advertising / Android ID",
-    "Wi-Fi / MAC Identifier",
-    "Camera / Microphone Input",
-    "Clipboard Text",
-    "Stored App Database / User Records",
-    "Device Files & Storage",
-]
-
-
-def derive_first_party_hints(package_name: Optional[str]) -> List[str]:
-    """Derives strict reverse-DNS first-party domains matching DynamicAuditManager.kt."""
-    if not package_name:
-        return []
-    parts = [p for p in package_name.lower().split(".") if p]
-    if len(parts) >= 2 and parts[0] in REVERSE_DNS_TOP_TLDS:
-        return [f"{parts[1]}.{parts[0]}"]
-    return []
-
 
 def is_doc_or_comment_host(host: str) -> bool:
     """Returns True when a host extracted from APK constants is a detectable doc/issue/schema URL."""
@@ -105,43 +80,6 @@ def is_doc_or_comment_host(host: str) -> bool:
         if h == dom or h.endswith("." + dom):
             return True
     return False
-
-
-def _is_network_sink(sig: str) -> bool:
-    lower = (sig or "").lower()
-    if any(b in lower for b in (
-        "intent;->setaction", "sharedpreferences", "printstacktrace",
-        "util/log;", "basebundle",
-    )):
-        return False
-    return any(k in lower for k in _NETWORK_SINK_KEYWORDS)
-
-
-def _describe_plain_privacy_source(sig: str, raw_cat: Optional[str]) -> Optional[str]:
-    lower = (sig or "").lower()
-    if any(k in lower for k in ("telephony", "getdeviceid", "getimei", "getsubscriberid", "getsimserial")):
-        return "Device Hardware ID (IMEI / SIM)"
-    if any(k in lower for k in ("location", "getlatitude", "getlongitude")):
-        return "GPS Location Data"
-    if "contact" in lower:
-        return "Contacts List"
-    if "account" in lower:
-        return "Device Account / Email Info"
-    if any(k in lower for k in ("wifi", "macaddress", "bluetooth")):
-        return "Wi-Fi / MAC Identifier"
-    if "advertisingid" in lower or "settings$secure" in lower:
-        return "Advertising / Android ID"
-    if any(k in lower for k in ("audiorecord", "mediarecorder", "camera")):
-        return "Camera / Microphone Input"
-    if "clipboard" in lower:
-        return "Clipboard Text"
-    if "cursor;->getstring" in lower or "contentresolver" in lower:
-        return "Stored App Database / User Records"
-    if "fileinputstream" in lower or "externalstorage" in lower:
-        return "Device Files & Storage"
-    if raw_cat and raw_cat.lower() not in ("unknown", "taint_source"):
-        return raw_cat
-    return None
 
 
 def _friendly_label(res) -> str:
@@ -201,6 +139,7 @@ def load_cached_static_context(apk_path: str) -> Dict[str, Any]:
             "tier1_outcome": "not cached yet",
             "static_coverage": "limited" if frameworks else "not_run",
             "static_sources": [],
+            "static_sources_by_category": summarize_static_sources_by_category(None),
             "frameworks": frameworks,
         }
 
@@ -215,21 +154,24 @@ def load_cached_static_context(apk_path: str) -> Dict[str, Any]:
         "limited" if frameworks else ("tier2_heuristic" if engine == "Fallback" else "full")
     )
 
+    findings = report.get("findings", [])
+    sources_by_cat = report.get("static_sources_by_category") or summarize_static_sources_by_category(findings)
+
     sources_seen: List[str] = []
-    for item in report.get("findings", []):
+    for item in findings:
         so = item.get("source") or {}
         si = item.get("sink") or {}
         src_sig = so.get("target_signature") or so.get("method") or ""
         snk_sig = si.get("target_signature") or si.get("method") or ""
-        if not _is_network_sink(snk_sig):
+        if not is_network_sink(snk_sig):
             continue
-        plain = _describe_plain_privacy_source(src_sig, so.get("category"))
+        plain = describe_plain_privacy_source(src_sig, so.get("category"))
         if plain and plain not in sources_seen:
             sources_seen.append(plain)
 
     sources_seen.sort(
-        key=lambda lbl: _SOURCE_PRIORITY_ORDER.index(lbl)
-        if lbl in _SOURCE_PRIORITY_ORDER else len(_SOURCE_PRIORITY_ORDER)
+        key=lambda lbl: SOURCE_PRIORITY_ORDER.index(lbl)
+        if lbl in SOURCE_PRIORITY_ORDER else len(SOURCE_PRIORITY_ORDER)
     )
 
     return {
@@ -237,6 +179,7 @@ def load_cached_static_context(apk_path: str) -> Dict[str, Any]:
         "tier1_outcome": tier1_outcome,
         "static_coverage": static_coverage,
         "static_sources": sources_seen,
+        "static_sources_by_category": sources_by_cat,
         "frameworks": frameworks,
     }
 
@@ -245,7 +188,7 @@ def evaluate_heldout(csv_path: str) -> List[Dict[str, Any]]:
     matcher = ThreatMatcher()
     rows: List[Dict[str, Any]] = []
 
-    print("=== STATIC ENDPOINT CANDIDATES EVALUATION (v1.2-rules-frozen) ===")
+    print(f"=== STATIC ENDPOINT CANDIDATES EVALUATION (v1.2-rules-frozen; topTlds={REVERSE_DNS_TOP_TLDS}) ===")
     for app_name, package_name, app_label, rel_apk in DEFAULT_HELDOUT_APKS:
         apk_path = os.path.join(ROOT_DIR, rel_apk)
         if not os.path.exists(apk_path):
@@ -296,11 +239,13 @@ def evaluate_heldout(csv_path: str) -> List[Dict[str, Any]]:
                 "manual_owner_label": "",
             })
 
+        sbc = ctx["static_sources_by_category"]
         print(
             f"- {app_name} ({package_name}): engine={ctx['engine']}, tier1_outcome={ctx['tier1_outcome']!r}, "
             f"coverage={ctx['static_coverage']}, fp_hints={fp_hints}, "
-            f"static_sources={ctx['static_sources'][:3]}, kept_hosts={len(kept_hosts)}, "
-            f"dropped_doc_hosts={len(dropped_docs)} {dropped_docs[:6]}"
+            f"static_sources={ctx['static_sources'][:3]} "
+            f"({sbc['identified_sensitive_paths']} of {sbc['network_sink_paths']} network-sink paths mapped, UNKNOWN={sbc['UNKNOWN']}), "
+            f"kept_hosts={len(kept_hosts)}, dropped_doc_hosts={len(dropped_docs)} {dropped_docs[:6]}"
         )
         print(f"  label_counts={counts}")
 

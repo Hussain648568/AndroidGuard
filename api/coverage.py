@@ -35,6 +35,111 @@ def _extract_failure_reason(stderr: str, stdout: str) -> str:
     return lines[-1][:120] if lines else ""
 
 
+NETWORK_SINK_KEYWORDS = (
+    "httpurlconnection", "okhttp", "retrofit", "url;->openconnection",
+    "socket", "webview", "outputstream", "dataoutputstream",
+    "httpclient", "httppost", "httpget", "write(", "append(", "sendtextmessage",
+)
+
+SOURCE_PRIORITY_ORDER = [
+    "Device Hardware ID (IMEI / SIM)",
+    "GPS Location Data",
+    "Contacts List",
+    "Device Account / Email Info",
+    "Advertising / Android ID",
+    "Wi-Fi / MAC Identifier",
+    "Camera / Microphone Input",
+    "Clipboard Text",
+    "Stored App Database / User Records",
+    "Device Files & Storage",
+]
+
+
+def is_network_sink(sig: str) -> bool:
+    """Matches DynamicAuditManager.isNetworkSink()."""
+    lower = (sig or "").lower()
+    if any(b in lower for b in (
+        "intent;->setaction", "sharedpreferences", "printstacktrace",
+        "util/log;", "basebundle",
+    )):
+        return False
+    return any(k in lower for k in NETWORK_SINK_KEYWORDS)
+
+
+def describe_plain_privacy_source(sig: str, raw_cat: Optional[str]) -> Optional[str]:
+    """Matches DynamicAuditManager.describePlainPrivacySource(); returns None for unmapped UNKNOWN sources."""
+    lower = (sig or "").lower()
+    if any(k in lower for k in ("telephony", "getdeviceid", "getimei", "getsubscriberid", "getsimserial")):
+        return "Device Hardware ID (IMEI / SIM)"
+    if any(k in lower for k in ("location", "getlatitude", "getlongitude")):
+        return "GPS Location Data"
+    if "contact" in lower:
+        return "Contacts List"
+    if "account" in lower:
+        return "Device Account / Email Info"
+    if any(k in lower for k in ("wifi", "macaddress", "bluetooth")):
+        return "Wi-Fi / MAC Identifier"
+    if "advertisingid" in lower or "settings$secure" in lower:
+        return "Advertising / Android ID"
+    if any(k in lower for k in ("audiorecord", "mediarecorder", "camera")):
+        return "Camera / Microphone Input"
+    if "clipboard" in lower:
+        return "Clipboard Text"
+    if "cursor;->getstring" in lower or "contentresolver" in lower:
+        return "Stored App Database / User Records"
+    if "fileinputstream" in lower or "externalstorage" in lower:
+        return "Device Files & Storage"
+    if raw_cat and raw_cat.lower() not in ("unknown", "taint_source"):
+        return raw_cat
+    return None
+
+
+def summarize_static_sources_by_category(findings: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """Counts mapped vs UNKNOWN static source paths overall and on network-sink paths."""
+    items = findings or []
+    network_sink_paths = 0
+    mapped_network = 0
+    unknown_network = 0
+    mapped_total = 0
+    unknown_total = 0
+    categories: Dict[str, int] = {}
+
+    for item in items:
+        so = item.get("source") or {}
+        si = item.get("sink") or {}
+        src_sig = so.get("target_signature") or so.get("method") or ""
+        snk_sig = si.get("target_signature") or si.get("method") or ""
+        raw_cat = so.get("category")
+        mapped_cat = describe_plain_privacy_source(src_sig, raw_cat)
+
+        if mapped_cat:
+            mapped_total += 1
+        else:
+            unknown_total += 1
+
+        if is_network_sink(snk_sig):
+            network_sink_paths += 1
+            if mapped_cat:
+                mapped_network += 1
+                categories[mapped_cat] = categories.get(mapped_cat, 0) + 1
+            else:
+                unknown_network += 1
+
+    if unknown_network:
+        categories["UNKNOWN"] = unknown_network
+
+    return {
+        "total_findings": len(items),
+        "network_sink_paths": network_sink_paths,
+        "identified_sensitive_paths": mapped_network,
+        "mapped": mapped_network,
+        "UNKNOWN": unknown_network,
+        "all_findings_mapped": mapped_total,
+        "all_findings_UNKNOWN": unknown_total,
+        "categories": categories,
+    }
+
+
 def classify_tier1_failure(returncode: Optional[int], stderr: str = "", stdout: str = "", empty_xml: bool = False) -> str:
     """Normalizes FlowDroid Tier-1 failure mode into OOM / timeout / crash+reason."""
     combined = f"{stderr}\n{stdout}"
@@ -54,6 +159,7 @@ def assess_static_coverage(
     tier1_outcome: str,
     configured_timeout_seconds: int,
     blind_spots: Optional[List[Dict[str, Any]]] = None,
+    findings: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Builds concise static coverage metadata for report JSON and PDF dossiers."""
     bs_list = blind_spots or []
@@ -88,7 +194,6 @@ def assess_static_coverage(
     coverage_status = "limited" if is_limited else ("tier2_heuristic" if engine == "Fallback" else "full")
 
     tier_label = "Tier-2 Fallback" if engine == "Fallback" else "Tier-1 FlowDroid"
-    reason_str = "; ".join(reasons) if reasons else f"Tier-1 {tier1_outcome}"
 
     return {
         "tier1_outcome": tier1_outcome,
@@ -96,4 +201,5 @@ def assess_static_coverage(
         "static_coverage": coverage_status,
         "static_coverage_reason": f"{tier_label}; {tier1_outcome} (timeout={configured_timeout_seconds}s)"
         + (f"; limited: {'; '.join(reasons)}" if is_limited else ""),
+        "static_sources_by_category": summarize_static_sources_by_category(findings),
     }

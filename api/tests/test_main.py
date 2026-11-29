@@ -88,3 +88,46 @@ def test_static_coverage_and_tier1_outcome(tmp_path):
     assert "React Native / Hermes" in cov["static_coverage_reason"]
 
 
+def test_static_sources_by_category_counts(tmp_path):
+    from api.coverage import assess_static_coverage
+
+    dummy_apk = tmp_path / "app.apk"
+    dummy_apk.write_bytes(b"not-a-zip")
+
+    findings = [
+        {
+            "source": {"target_signature": "Ljava/io/FileInputStream;->read([BII)I", "category": "UNKNOWN"},
+            "sink": {"target_signature": "Ljava/io/OutputStream;->write(I)V", "category": "NETWORK"},
+        },
+        {
+            "source": {"target_signature": "Ljava/io/InputStream;->read([BII)I", "category": "UNKNOWN"},
+            "sink": {"target_signature": "Ljava/io/ByteArrayOutputStream;->write([BII)V", "category": "NETWORK"},
+        },
+        {
+            "source": {"target_signature": "Landroid/content/res/Resources;->getString(I)Ljava/lang/String;", "category": "UNKNOWN"},
+            "sink": {"target_signature": "Lokhttp3/OkHttpClient;->newCall(Lokhttp3/Request;)Lokhttp3/Call;", "category": "NETWORK"},
+        },
+        {
+            "source": {"target_signature": "Landroid/location/Location;->getLatitude()D", "category": "UNKNOWN"},
+            "sink": {"target_signature": "Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I", "category": "LOG"},
+        },
+    ]
+
+    cov = assess_static_coverage(
+        apk_path=str(dummy_apk),
+        engine="Fallback",
+        tier1_outcome="timeout 180s",
+        configured_timeout_seconds=180,
+        findings=findings,
+    )
+    sbc = cov["static_sources_by_category"]
+    assert sbc["total_findings"] == 4
+    assert sbc["network_sink_paths"] == 3
+    assert sbc["identified_sensitive_paths"] == 1
+    assert sbc["mapped"] == 1
+    assert sbc["UNKNOWN"] == 2
+    assert sbc["all_findings_mapped"] == 2
+    assert sbc["all_findings_UNKNOWN"] == 2
+    assert sbc["categories"] == {"Device Files & Storage": 1, "UNKNOWN": 2}
+
+

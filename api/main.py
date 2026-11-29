@@ -215,6 +215,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                         tier1_outcome="success",
                         configured_timeout_seconds=flowdroid_timeout,
                         blind_spots=report_data.get("blind_spots", []),
+                        findings=report_data.get("findings", []),
                     ))
 
                     with open(out_json, "w", encoding="utf-8") as f:
@@ -285,6 +286,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                             tier1_outcome=tier1_outcome,
                             configured_timeout_seconds=flowdroid_timeout,
                             blind_spots=report_data.get("blind_spots", []),
+                            findings=report_data.get("findings", []),
                         ))
 
                         with open(out_json, "w", encoding="utf-8") as f:
