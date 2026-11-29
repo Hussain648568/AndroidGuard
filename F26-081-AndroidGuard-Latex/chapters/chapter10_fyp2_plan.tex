@@ -1,0 +1,72 @@
+\chapter{Remaining FYP-2 Plan and Evaluation Protocol}
+\label{chap:fyp2_plan}
+
+\section{Remaining Scope (FYP-II)}
+With \textbf{Iterations~1 and~2} completely delivered and verified at the end of FYP-I, the remaining project scope for FYP-II concentrates strictly on \textbf{Iterations~3 and~4}: automated legal disclosure extraction and LLM-assisted policy-to-behavior compliance mapping.
+
+In accordance with project boundaries, FYP-II preserves four strict engineering constraints:
+\begin{enumerate}
+    \item \textbf{Detection-Only Paradigm:} AndroidGuard audits and reports unauthorized or undisclosed data leakage; it never alters third-party APKs or actively blocks traffic at runtime.
+    \item \textbf{Benign Play Store Application Domain:} Target applications remain bounded to benign Google Play Store listings possessing developer privacy policies and Data Safety Sections (DSS).
+    \item \textbf{Standard Non-Root Android Compatibility:} All mobile features run strictly through unrooted standard Android APIs without user root CA injection.
+    \item \textbf{Evidence-Anchored Disclosures:} Every LLM policy discrepancy flag must cite concrete static APIs, observed runtime endpoints, and specific policy/DSS clauses.
+\end{enumerate}
+
+\textbf{Known Limitation & Ownership Resolution (FYP-II Motivation):} In Iteration~2, first-party inference relies strictly on reverse-DNS company-segment matching (\texttt{parts[1].parts[0]}, e.g., \texttt{com.yandex.*} $\rightarrow$ \texttt{yandex.com}) labeled as \textit{First-Party (Inferred)} to prevent false-negative whitelisting from product names or unverified display titles. Consequently, umbrella-brand applications whose operational backends reside on a distinct root domain (for example, \texttt{com.yandex.yango} contacting \texttt{yango.com}, which Disconnect.me classifies under \textit{RideTechnology Global / Advertising}) remain owner-unverified; single-feed root-domain hits without explicit tracker keywords or corroborating EasyPrivacy evidence are conservatively capped at \textbf{MEDIUM} severity (\textit{``Listed as Advertising (domain-level), owner unverified''}). Iteration~3's Play Store developer-website and privacy-policy scraper resolves this gap in FYP-II by providing verified developer domain ownership signals.
+
+\section{Remaining Modules and Features (Iterations 3 \& 4)}
+Table~\ref{tab:remaining_modules} details the modules scheduled for FYP-II.
+
+\begin{table}[htbp]
+\centering
+\caption{Inventory of Remaining Modules for FYP-II}
+\label{tab:remaining_modules}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|p{6.5cm}|c|}
+\hline
+\textbf{Subsystem} & \textbf{Module Name} & \textbf{Planned Technical Capabilities} & \textbf{Iteration} \\
+\hline
+\textbf{Policy Module} & Headless Policy Scraper & Automates extraction of developer privacy policy text from external Play Store URLs via Playwright/Chromium. & Iteration 3 \\
+\hline
+\textbf{Policy Module} & Play Store DSS Extractor & Scrapes declared data collection categories, ephemeral flags, and third-party sharing disclosures from Google Play DSS. & Iteration 3 \\
+\hline
+\textbf{Policy Module} & Missing Policy Flagging & Marks applications collecting telemetry without accessible privacy policies or DSS disclosures. & Iteration 3 \\
+\hline
+\textbf{LLM Module} & Policy-to-Flow Compliance Mapper & Prompt pipeline mapping observed static privacy sources and dynamic tracker domains against scraped legal clauses. & Iteration 4 \\
+\hline
+\textbf{Reporting} & Compliance Dossier Integration & Integrates LLM discrepancy verdicts seamlessly into AndroidGuard's existing Unified A4 PDF dossier schema. & Iteration 4 \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{FYP-II Evaluation Plan (Baselines, Benchmarks, and Metrics)}
+To ensure rigorous empirical validation in FYP-II:
+\begin{enumerate}
+    \item \textbf{Scraper Reliability Benchmark (Iteration~3):} Evaluate the DSS and privacy policy extraction pipeline across a stratified dataset of \textbf{50 Play Store applications} spanning 5 categories (e-commerce, utilities, education, fitness, social), measuring extraction completion rate and clause parsing accuracy against manual human labels.
+    \item \textbf{Discrepancy Mapping Ground-Truth \& Baseline Comparison (Iteration~4):} Construct a manually annotated compliance dataset comparing \textbf{AndroidGuard (Static + Dynamic + Policy LLM)} against two baselines: (a) manifest/domain-list-only auditing (Exodus-style), and (b) policy-naive runtime monitoring (Iteration~2 standalone). Measure Precision, Recall, F1-score, and hallucination rate (citation verification pass rate).
+    \item \textbf{Usability & Layman Comprehension Study:} Conduct structured task-completion testing with 10--15 non-security smartphone users reviewing AndroidGuard Unified PDF dossiers versus standard Play Store DSS cards, measuring comprehension accuracy and audit turnaround time.
+    \item \textbf{TLS Production Hardening:} Containerize the FastAPI gateway, static engines, and Chromium scraper behind a TLS reverse proxy (HTTPS on port~443) for external evaluator access.
+\end{enumerate}
+
+\section{Tentative FYP-II Timeline}
+Table~\ref{tab:tentative_timeline} outlines the schedule across FYP-II.
+
+\begin{table}[htbp]
+\centering
+\caption{Development and Evaluation Timeline Across FYP-II}
+\label{tab:tentative_timeline}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|p{6.5cm}|c|}
+\hline
+\textbf{Phase / Period} & \textbf{Primary Focus} & \textbf{Key Deliverables} & \textbf{Milestone} \\
+\hline
+\textbf{Weeks 1--6 (FYP-II)} & Policy \& DSS Scraping & Headless Playwright scraper, Google Play DSS parser, missing-policy detector, 50-app test. & \textbf{FYP-II Mid-Evaluation} \\
+\hline
+\textbf{Weeks 7--12 (FYP-II)} & LLM Compliance Mapping & Structured prompt pipeline mapping static+dynamic flows vs.\ DSS/policy clauses. & \textbf{FYP-II Pre-Final} \\
+\hline
+\textbf{Weeks 13--15 (FYP-II)} & Benchmarking \& Defense & Baseline comparisons, 15-user study, Docker/TLS deployment, thesis completion. & \textbf{FYP-II Final Defense} \\
+\hline
+\end{tabular}%
+}
+\end{table}

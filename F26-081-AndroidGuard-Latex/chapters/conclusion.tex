@@ -1,0 +1,20 @@
+\chapter{Conclusion}
+\label{chap:conclusion}
+
+\section{Problem and Project Vision}
+Modern smartphones host sensitive personal and behavioral data, yet benign Google Play applications routinely embed advertising and analytics SDKs that silently transmit user telemetry without transparent legal disclosure. Everyday users need practical, non-root visibility into both what code accesses and which servers applications contact in real time.
+
+\textbf{AndroidGuard} fulfills this goal through a collaborative client-server auditing ecosystem combining crash-resilient static taint analysis, non-root dynamic network inspection, and planned legal policy compliance verification.
+
+\section{Summary of FYP-1 Achievements (Iterations 1 \& 2 Completed)}
+By the conclusion of FYP-I, both foundational technical tiers of AndroidGuard have been implemented, integrated, and validated on physical Android hardware:
+\begin{itemize}
+    \item \textbf{Dual-Tier Static Engine (Iteration~1):} Paired FlowDroid (15\,GB JVM, 180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}) with an in-memory DEX/AXML + Smali Fallback Analyzer backed by SuSi and Axplorer dead-code pruning, persistent Tier-1 outcome/coverage tracking, and sub-second SHA-256 pre-check caching.
+    \item \textbf{Non-Root Local VPN Telemetry (Iteration~2):} Engineered \texttt{AndroidGuardVpnService} using \texttt{addAllowedApplication()} package isolation, DNS/TLS SNI/cleartext HTTP PII parsing, active QUIC (\texttt{UDP:443}) and IPv6 fallback to IPv4, and protected socket relays.
+    \item \textbf{Empirical Multi-Feed Intelligence \& Conservative Labeling:} Integrated Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, DDNS/webhook collectors, and mobile ad SDK seeds, separating tracker keywords on \texttt{Content} hosts, capping own-brand root matches at MEDIUM without whitelisting, and grading \texttt{correlatedRisk} by source sensitivity (\textit{Confirmed Cleartext Leak} vs.\ \textit{Correlated Risk}).
+    \item \textbf{Layman-Readable Unified Reporting:} Built single-source endpoint deduplication (1:1 metric consistency), separate \textit{Trackers} vs.\ \textit{Listed, owner unverified} metrics, a \textit{Static coverage} status block, separate Standalone Static vs.\ Unified Hybrid A4 PDF synthesis, an in-app PDF previewer, and cache deletion tools.
+    \item \textbf{Automated \& Empirical Validation:} Verified \textbf{49 domain tests} (41 Python \texttt{pytest} + 8 Android domain JUnit tests, excluding boilerplate \texttt{ExampleUnitTest}), a split synthetic ground-truth benchmark (100\% precision/recall, 0\% FPR), and held-out Play Store audits.
+\end{itemize}
+
+\section{Transition to FYP-2}
+With static code auditing, non-root dynamic network telemetry, and hybrid correlation stable and reconciled against Forms~4, 5, 10, and~13, the team is fully prepared for FYP-II: automating Play Store Data Safety and Privacy Policy extraction (Iteration~3) and evaluating LLM policy-to-flow compliance mapping against empirical baselines (Iteration~4).

@@ -1,0 +1,28 @@
+\chapter*{Executive Summary}
+\addcontentsline{toc}{chapter}{Executive Summary}
+
+\section*{1. Context and the Privacy Gap in Benign Apps}
+Android commands over 70\% of the global mobile operating system market \cite{statcounter2024android}, hosting sensitive location trails, personal communications, device identifiers, and financial workflows. Unlike overt malware, the majority of everyday privacy violations originate inside \textbf{benign, Google Play-distributed applications} embedding third-party advertising, analytics, and attribution SDKs \cite{leontiadis2012silent, ren2018privacy}.
+
+Existing auditing tools leave critical gaps for everyday users and evaluators:
+\begin{itemize}
+    \item \textbf{Domain Blockers (e.g., DuckDuckGo App Tracking Protection):} Match hostnames against generic lists but lack code-level taint insight into which sensitive device APIs an application accesses.
+    \item \textbf{Static Signature Catalogs (e.g., Exodus Privacy):} Identify embedded SDK libraries via package signatures without monitoring live runtime transmissions.
+    \item \textbf{TLS-MITM Research Monitors (e.g., Lumen):} Relied on user-installed root CA certificates, which fail on modern unrooted Android devices (Android 7.0+) enforcing certificate pinning and Network Security Config.
+\end{itemize}
+
+\section*{2. The AndroidGuard Solution}
+\textbf{AndroidGuard} resolves these limitations through a collaborative client-server architecture spanning four structured iterations:
+\begin{enumerate}
+    \item \textbf{Resilient Dual-Tier Static Analysis (Iteration~1 --- Completed):} Combines Tier-1 FlowDroid \cite{arzt2014flowdroid} (15\,GB heap, 180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}) with Tier-2 custom in-memory DEX/AXML + Smali Fallback Analysis using SuSi \cite{rasthofer2014susi} and Axplorer \cite{backes2016axplorer} permission pruning, persistent Tier-1 outcome and static coverage reporting, and sub-second SHA-256 pre-check caching.
+    \item \textbf{Non-Root On-Device Dynamic VPN Telemetry \& Hybrid Correlation (Iteration~2 --- Completed):} Uses Android's local \texttt{VpnService} isolated per package via \texttt{addAllowedApplication()}. Without breaking TLS encryption or installing fake certificates, it intercepts IPv4 DNS queries, TLS \texttt{ClientHello} SNI hostnames, raw socket connections, and cleartext HTTP PII leaks (forcing QUIC \texttt{UDP:443} and IPv6 traffic cleanly onto IPv4 TCP), classifies endpoints against Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhook bins, and mobile ad SDK catalogs, and applies source-sensitivity \texttt{correlatedRisk} grading alongside separate \textit{Listed, owner unverified} tracking.
+    \item \textbf{Automated Policy \& Data Safety Scraping (Iteration~3 --- Planned for FYP-2):} Extracts Play Store Data Safety Sections (DSS) and external developer privacy policies via headless rendering.
+    \item \textbf{LLM Policy-to-Behavior Compliance Mapping (Iteration~4 --- Planned for FYP-2):} Compares observed static/runtime flows against scraped legal disclosures to flag undisclosed collection.
+\end{enumerate}
+
+\section*{3. Key Verification and Quality Assurance Outcomes (FYP-1 Final)}
+\begin{itemize}
+    \item \textbf{Automated Regression Suite:} \textbf{49 passing domain tests} (41 Python \texttt{pytest} across \texttt{fallback\_analyzer}, \texttt{api}, and \texttt{dynamic\_auditor}, plus 8 Android domain JUnit tests in \texttt{DynamicPacketParserTest}, excluding boilerplate \texttt{ExampleUnitTest}) verified across Python 3.10--3.12 via GitHub Actions CI/CD.
+    \item \textbf{Controlled Ground-Truth Evaluation:} Split benchmark separating synthetic ground-truth flows (strict classification and severity assertions) from real-app regression checks, achieving \textbf{100.0\% synthetic precision, 100.0\% recall, and 0.0\% false-positive rate}.
+    \item \textbf{Physical Device Validation:} Evaluated live on physical Android hardware against Play Store apps including \textit{Bookkaru} (detecting 4 trackers such as PostHog uploading 284.2\,KB, Meta, and Firebase across 10 unique servers with exact 1:1 metric consistency) and \textit{File Viewer} (verifying 0 false-positive confirmed leak alarms on benign CDNs).
+\end{itemize}

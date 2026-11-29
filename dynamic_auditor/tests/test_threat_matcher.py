@@ -31,7 +31,7 @@ def test_first_party_domain_benign(matcher):
     result = matcher.evaluate_packet(packet, first_party_domains=["mybank.com"])
     assert result.classification == ThreatClassification.FIRST_PARTY
     assert result.threat_level == ThreatLevel.BENIGN
-    assert not result.is_verified_exfiltration
+    assert not result.correlated_risk
 
 
 def test_commercial_tracker_matching(matcher):
@@ -50,11 +50,11 @@ def test_commercial_tracker_matching(matcher):
     assert result.classification == ThreatClassification.COMMERCIAL_TRACKER
     assert result.threat_level == ThreatLevel.MEDIUM
     assert result.entity == "Google"
-    assert not result.is_verified_exfiltration
+    assert not result.correlated_risk
 
 
 def test_commercial_tracker_static_taint_correlation(matcher):
-    """When static taint shows sensitive data reached network, exfiltration is verified."""
+    """When static taint shows sensitive data reached network, correlated_risk is set by sensitivity."""
     packet = ParsedPacket(
         protocol=ProtocolType.TCP,
         src_ip="10.0.0.1",
@@ -72,7 +72,7 @@ def test_commercial_tracker_static_taint_correlation(matcher):
     )
     assert result.classification == ThreatClassification.COMMERCIAL_TRACKER
     assert result.threat_level == ThreatLevel.HIGH
-    assert result.is_verified_exfiltration
+    assert result.correlated_risk
     assert result.correlated_static_source == "TelephonyManager.getDeviceId() -> IMEI"
 
 
@@ -92,7 +92,7 @@ def test_plaintext_http_pii_leak(matcher):
     result = matcher.evaluate_packet(packet)
     assert result.classification == ThreatClassification.PLAINTEXT_PII
     assert result.threat_level == ThreatLevel.HIGH
-    assert result.is_verified_exfiltration
+    assert not result.correlated_risk
 
 
 def test_dynamic_dns_attacker_sink(matcher):
@@ -213,10 +213,10 @@ def test_strict_dns_tunneling_detection(matcher):
     res_normal = matcher.evaluate_packet(normal_shard)
     assert res_normal.classification != ThreatClassification.SUSPICIOUS_INFRASTRUCTURE
     assert res_normal.threat_level == ThreatLevel.LOW
-    assert not res_normal.is_verified_exfiltration
+    assert not res_normal.correlated_risk
 
 
-def test_unknown_third_party_with_static_taint_promotion(matcher):
+def test_unknown_third_party_no_correlated_tag(matcher):
     packet = ParsedPacket(
         protocol=ProtocolType.TCP,
         src_ip="10.0.0.1",
@@ -233,12 +233,12 @@ def test_unknown_third_party_with_static_taint_promotion(matcher):
         static_taint_sources=["LocationManager.getLastKnownLocation()"]
     )
     assert res.classification == ThreatClassification.UNKNOWN_THIRD_PARTY
-    assert res.threat_level == ThreatLevel.MEDIUM
-    assert res.is_verified_exfiltration
-    assert res.correlated_static_source == "LocationManager.getLastKnownLocation()"
+    assert res.threat_level == ThreatLevel.LOW
+    assert not res.correlated_risk
+    assert res.is_owner_unverified
 
 
-def test_domain_level_unverified_downgrade_and_real_trackers():
+def test_own_brand_cap_sensitivity_and_content_override():
     full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
 
     def pkt(dom: str) -> ParsedPacket:
@@ -247,33 +247,45 @@ def test_domain_level_unverified_downgrade_and_real_trackers():
             src_port=43000, dst_port=443, raw_length=120, payload_length=90, domain=dom, sni=dom
         )
 
-    # Single-feed root-domain hit without tracker keyword stays MEDIUM with honest wording
-    res_yango = full_matcher.evaluate_packet(
-        pkt("mobileproxy.yango.com"),
-        first_party_domains=["yandex.com"],
+    # Own-brand root hit capped at MEDIUM + is_owner_unverified (no CORRELATED tag)
+    res_own = full_matcher.evaluate_packet(
+        pkt("facebook.com"),
+        package_name="com.acme.facebook",
+        app_label="Facebook Lite",
         static_taint_sources=["GPS Location Data"]
     )
-    assert res_yango.classification == ThreatClassification.COMMERCIAL_TRACKER
-    assert res_yango.threat_level == ThreatLevel.MEDIUM
-    assert "domain-level" in res_yango.reason
-    assert "owner unverified" in res_yango.reason
+    assert res_own.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_own.threat_level == ThreatLevel.MEDIUM
+    assert res_own.is_owner_unverified
+    assert not res_own.correlated_risk
+    assert "owner unverified" in res_own.reason
 
-    # Real trackers (keyword, multi-feed, or explicit tracker subdomain) MUST remain HIGH with static taint
-    for high_dom in [
-        "report.appmetrica.yango.com",
-        "googleads.g.doubleclick.net",
-        "app.adjust.com",
-        "analytics.tiktok.com",
-        "ads.liftoff.io",
-        "mc.yango.com",
-    ]:
-        res_hi = full_matcher.evaluate_packet(pkt(high_dom), static_taint_sources=["GPS Location Data"])
-        assert res_hi.classification == ThreatClassification.COMMERCIAL_TRACKER
-        assert res_hi.threat_level == ThreatLevel.HIGH, f"Expected HIGH for {high_dom}, got {res_hi}"
+    # Unrelated Disconnect root hit keeps normal HIGH severity with sensitive source
+    res_posthog = full_matcher.evaluate_packet(
+        pkt("eu.i.posthog.com"),
+        package_name="com.example.shop",
+        app_label="ShopDemo",
+        static_taint_sources=["GPS Location Data"]
+    )
+    assert res_posthog.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_posthog.threat_level == ThreatLevel.HIGH
+    assert res_posthog.correlated_risk
+    assert not res_posthog.is_owner_unverified
 
-    # Weather app cannot trust weather.com; Yango cannot trust yango.com (known limitation)
-    assert full_matcher.evaluate_packet(pkt("weather.com"), first_party_domains=["mystudio.com"]).classification != ThreatClassification.FIRST_PARTY
-    res_yx = full_matcher.evaluate_packet(pkt("api.yandex.com"), first_party_domains=["yandex.com"])
-    assert res_yx.classification == ThreatClassification.FIRST_PARTY
-    assert res_yx.entity == "First-Party (Inferred)"
-    assert full_matcher.evaluate_packet(pkt("yango.com"), first_party_domains=["yandex.com"]).classification != ThreatClassification.FIRST_PARTY
+    # Rule 6a: tracker keyword overrides Disconnect Content category
+    res_appmetrica = full_matcher.evaluate_packet(
+        pkt("report.appmetrica.yandex.net"),
+        static_taint_sources=["GPS Location Data"]
+    )
+    assert res_appmetrica.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_appmetrica.threat_level == ThreatLevel.HIGH
+    assert res_appmetrica.correlated_risk
+
+    # Source sensitivity tiers on commercial tracker: DB -> MEDIUM, files-only -> LOW
+    res_db = full_matcher.evaluate_packet(pkt("app.adjust.com"), static_taint_sources=["Stored App Database / User Records"])
+    assert res_db.threat_level == ThreatLevel.MEDIUM
+    assert res_db.correlated_risk
+
+    res_files = full_matcher.evaluate_packet(pkt("app.adjust.com"), static_taint_sources=["Device Files & Storage"])
+    assert res_files.threat_level == ThreatLevel.LOW
+    assert res_files.correlated_risk

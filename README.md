@@ -30,8 +30,8 @@ The project is structured into **four sequential iterations** across FYP-I and F
 
 | Iteration | Focus Area | Status | Key Deliverables |
 | :---: | :--- | :---: | :--- |
-| **Iteration 1** | **Static Analysis** | **COMPLETED (100%)** *(FYP-I Mid)* | Dual-tier pipeline (FlowDroid 15GB + Smali AST Fallback), Axplorer permission mapping, SHA-256 caching (<0.5s), sequential static queue + cancellation, Jetpack Compose client, Analysis History, standalone PDF export. |
-| **Iteration 2** | **Dynamic Analysis & Hybrid Correlation** | **COMPLETED (100%)** *(FYP-I Final)* | Non-root `VpnService` with `addAllowedApplication()` per-app routing, DNS & TLS SNI metadata + cleartext HTTP PII inspection (QUIC/IPv6 fallback to IPv4), 4-feed intelligence (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhooks + Mobile Ad SDKs), two-tier risk labeling (`Confirmed Cleartext Leak` vs `Correlated Leak Risk`), 1:1 endpoint deduplication, layman-friendly Unified PDF + in-app PDF previewer. |
+| **Iteration 1** | **Static Analysis** | **COMPLETED (100%)** *(FYP-I Mid)* | Dual-tier pipeline (FlowDroid 15GB, 180s default `FLOWDROID_TIMEOUT_SECONDS` + zero-disk DEX/AXML Fallback), Axplorer permission mapping, SHA-256 caching (<0.5s), sequential static queue + cancellation, persistent Tier-1 outcome & coverage flags. |
+| **Iteration 2** | **Dynamic Analysis & Hybrid Correlation** | **COMPLETED (100%)** *(FYP-I Final)* | Non-root `VpnService` with `addAllowedApplication()` per-app routing, DNS & TLS SNI metadata + cleartext HTTP PII inspection (QUIC/IPv6 fallback to IPv4), 4-feed intelligence (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhooks + Mobile Ad SDKs), `correlatedRisk` source-sensitivity grading (`HIGH`/`MEDIUM`/`LOW`), separate `Trackers` vs `Listed, owner unverified`, Static coverage PDF section. |
 | **Iteration 3** | **Policy Scraping** | **PLANNED** *(FYP-II Mid)* | Privacy Policy extraction from developer URL via headless browser, Google Play Store Data Safety Section (DSS) scraping, missing-policy compliance flags. |
 | **Iteration 4** | **LLM Policy-to-Behavior Mapping** | **PLANNED** *(FYP-II Final)* | LLM pipeline mapping observed static/runtime flows against scraped DSS & legal policy disclosures to flag undeclared harvesting. |
 
@@ -59,8 +59,8 @@ The project is structured into **four sequential iterations** across FYP-I and F
                                                  ▼                                               ▼
                                       ┌───────────────────────┐                     ┌───────────────────────────┐
                                       │ Tier 1: FlowDroid     │                     │ Tier 2: Fallback Analyzer │
-                                      │ - 15 GB Heap (-Xmx15g)│                     │ - Multi-core Smali AST    │
-                                      │ - 30-min Timeout      │                     │ - O(N) memory complexity  │
+                                      │ - 15 GB Heap (-Xmx15g)│                     │ - Zero-disk DEX/AXML +    │
+                                      │ - 180s default timeout│                     │   legacy Smali AST        │
                                       └──────────┬────────────┘                     │ - SuSi + Axplorer mapping │
                                                  │                                  │ - 3-Tier Proximity (L1-L3)│
                                       [On OOM / Timeout] ──────────────────────────►└─────────────┬─────────────┘
@@ -111,24 +111,26 @@ FYP/
 │
 ├── api/                          # FastAPI Backend Daemon
 │   ├── main.py                   # REST API Orchestrator (/analyze, /status, /report, /cancel, /cache/check)
-│   └── tests/                    # 5 integration tests for API endpoints
+│   ├── coverage.py               # Tier-1 failure classification (OOM/timeout/crash) & static coverage assessment
+│   └── tests/                    # 6 integration & coverage tests
 │
-├── dynamic_auditor/              # Python Reference Packet Parser & Threat Matcher + 16 unit tests
+├── dynamic_auditor/              # Python Reference Packet Parser & Threat Matcher + 17 unit tests
 │   ├── packet_parser.py
 │   ├── threat_matcher.py
 │   └── tests/
 │
 ├── scripts/
 │   ├── fetch_threat_datasets.py  # Ingests Disconnect.me, EasyPrivacy, URLhaus, Ad SDKs -> threat_intelligence.json
-│   └── evaluate_ground_truth.py  # 18-case ground-truth Precision/Recall/FPR benchmark
+│   └── evaluate_ground_truth.py  # Split ground-truth benchmark: (a) synthetic cases + (b) real-app regressions
 │
-├── fallback_analyzer/            # Custom Multi-Core Smali AST Static Analyzer
+├── fallback_analyzer/            # Custom Zero-Disk DEX/AXML + Smali Fallback Static Analyzer
 │   ├── cli.py                    # Standalone CLI interface
-│   ├── scanner.py                # Multi-process regex Smali stream scanner
-│   ├── linker.py                 # 3-Tier structural proximity linker (L1, L2, L3)
+│   ├── dex_scanner.py            # In-memory classes*.dex bytecode scanner
+│   ├── scanner.py                # Legacy Smali stream scanner
+│   ├── linker.py                 # O(S+K) pre-indexed proximity linker (L1, L2, L3)
 │   ├── permission_mapper.py      # Axplorer permission mapping and manifest validator
 │   ├── susi_loader.py            # SuSi source and sink loader
-│   └── tests/                    # 15 unit tests covering parser, linker, and scorer
+│   └── tests/                    # 18 unit tests covering DEX/Smali scanner, linker, manifest, and scorer
 │
 ├── datasets/                     # Scientific Threat Models, Permission Databases & Tracker Intelligence
 │   ├── SourcesAndSinks.txt       # SuSi ML classified sources & sinks
@@ -169,12 +171,12 @@ pip install -r fallback_analyzer/requirements.txt
 ```
 
 ### Step 3: Run Automated Tests & Ground-Truth Benchmark
-Verify that all 36 Python tests and the 18-case ground-truth evaluation pass 100%:
+Verify that all 41 Python tests, 8 Android domain JUnit tests (excluding boilerplate `ExampleUnitTest`), and the split ground-truth benchmark pass 100%:
 ```powershell
-# 1. Run Python unit & integration suites (36 tests)
+# 1. Run Python unit & integration suites (41 tests)
 python -m pytest fallback_analyzer/tests/ api/tests/ dynamic_auditor/tests/ -v
 
-# 2. Run controlled ground-truth Precision/Recall/FPR evaluation (18 cases)
+# 2. Run split synthetic ground-truth & regression benchmark
 python scripts/evaluate_ground_truth.py
 ```
 

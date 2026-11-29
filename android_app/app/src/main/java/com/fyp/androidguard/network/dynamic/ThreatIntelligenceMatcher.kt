@@ -76,7 +76,9 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
     fun evaluatePacket(
         packet: ParsedNetworkPacket,
         firstPartyDomains: List<String> = emptyList(),
-        staticTaintSources: List<String> = emptyList()
+        staticTaintSources: List<String> = emptyList(),
+        packageName: String? = null,
+        appLabel: String? = null
     ): DynamicAuditResult {
         val domain = packet.domain?.lowercase()
 
@@ -90,7 +92,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Malware C2",
                 entity = "Abuse.ch / URLhaus",
                 reason = "Destination matches confirmed active malware Command & Control infrastructure.",
-                isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                correlatedRisk = staticTaintSources.isNotEmpty(),
                 correlatedStaticSource = staticTaintSources.firstOrNull()
             )
         }
@@ -107,7 +109,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Dynamic DNS / Tunneling",
                         entity = "Free/Disposable Host",
                         reason = "Destination uses dynamic DNS/tunneling service ($ddns), characteristic of attacker exfiltration.",
-                        isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                        correlatedRisk = staticTaintSources.isNotEmpty(),
                         correlatedStaticSource = staticTaintSources.firstOrNull()
                     )
                 }
@@ -123,14 +125,14 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Exfiltration Webhook Bin",
                         entity = "Disposable Collector",
                         reason = "Destination uses out-of-band request collector ($bin) commonly employed for data theft.",
-                        isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                        correlatedRisk = staticTaintSources.isNotEmpty(),
                         correlatedStaticSource = staticTaintSources.firstOrNull()
                     )
                 }
             }
         }
 
-        // 2b. Check Strict DNS Tunneling Heuristic
+        // 2b. Check DNS Tunneling Heuristic (chosen thresholds: label > 50 or domain > 100)
         if (domain != null) {
             val tunnelReason = detectDnsTunneling(domain, packet)
             if (tunnelReason != null) {
@@ -142,7 +144,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     category = "DNS Exfiltration / Tunneling",
                     entity = "Protocol Anomaly",
                     reason = tunnelReason,
-                    isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                    correlatedRisk = staticTaintSources.isNotEmpty(),
                     correlatedStaticSource = staticTaintSources.firstOrNull()
                 )
             }
@@ -158,7 +160,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Raw IP Socket",
                 entity = "Port ${packet.dstPort}",
                 reason = "Application connects directly to raw IP address ${packet.dstIp}:${packet.dstPort} bypassing standard domain resolution.",
-                isVerifiedExfiltration = staticTaintSources.isNotEmpty(),
+                correlatedRisk = staticTaintSources.isNotEmpty(),
                 correlatedStaticSource = staticTaintSources.firstOrNull()
             )
         }
@@ -174,7 +176,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Unencrypted PII Leak",
                 entity = packet.httpHost ?: "Plaintext Server",
                 reason = "Cleartext HTTP request exposes sensitive PII indicators ($piiStr) vulnerable to MITM interception.",
-                isVerifiedExfiltration = true,
+                correlatedRisk = staticTaintSources.isNotEmpty(),
                 correlatedStaticSource = staticTaintSources.firstOrNull() ?: packet.detectedPii.firstOrNull()
             )
         }
@@ -192,7 +194,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Application Backend (Inferred)",
                         entity = "First-Party (Inferred)",
                         reason = "Domain inferred as first-party backend via app package reverse-DNS.",
-                        isVerifiedExfiltration = false
+                        correlatedRisk = false
                     )
                 }
             }
@@ -208,7 +210,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Static Asset / Font CDN",
                 entity = "Content Delivery",
                 reason = "Fetches standard fonts, images, or app media assets.",
-                isVerifiedExfiltration = false
+                correlatedRisk = false
             )
         }
 
@@ -216,9 +218,14 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         if (domain != null) {
             val trackerMatch = matchDomainSuffix(domain)
             val epMatch = matchSetSuffix(domain, easyprivacySet)
+            val sensitivity = classifySourceSensitivity(staticTaintSources)
+            val hasStaticTaint = staticTaintSources.isNotEmpty()
+            val sourceSummary = staticTaintSources.take(2).joinToString(", ")
+
             if (trackerMatch != null) {
                 val (matchedKey, meta) = trackerMatch
-                if (isBenignContentCategory(meta.category) && epMatch == null) {
+                val hasKw = hasTrackerKeyword(domain)
+                if (isBenignContentCategory(meta.category) && epMatch == null && !hasKw) {
                     return DynamicAuditResult(
                         packet = packet,
                         classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
@@ -227,28 +234,39 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Content / Cloud Service",
                         entity = meta.entity,
                         reason = "Connects to ${meta.entity} cloud/content service.",
-                        isVerifiedExfiltration = false
+                        correlatedRisk = false
                     )
                 }
 
                 val displayCategory = if (isBenignContentCategory(meta.category)) "Telemetry / Analytics" else meta.category
-                val isVerified = staticTaintSources.isNotEmpty()
-                val sourceSummary = staticTaintSources.take(2).joinToString(", ")
-                val isSingleFeedDomainLevelOnly = isRootDomainKey(matchedKey) && epMatch == null && !hasTrackerKeyword(domain)
-                val effectiveThreatLevel = when {
-                    isSingleFeedDomainLevelOnly -> DynamicThreatLevel.MEDIUM
-                    isVerified -> DynamicThreatLevel.HIGH
-                    else -> DynamicThreatLevel.MEDIUM
+                val appTokens = extractAppIdentityTokens(packageName, appLabel)
+                val regLabel = extractRegistrableLabel(matchedKey)
+                val isPossibleOwnBrand = isRootDomainKey(matchedKey) &&
+                    epMatch == null &&
+                    !hasKw &&
+                    regLabel.isNotEmpty() &&
+                    appTokens.contains(regLabel)
+
+                if (isPossibleOwnBrand) {
+                    return DynamicAuditResult(
+                        packet = packet,
+                        classification = DynamicThreatClassification.COMMERCIAL_TRACKER,
+                        threatLevel = if (hasStaticTaint && sensitivity == DynamicThreatLevel.LOW) DynamicThreatLevel.LOW else DynamicThreatLevel.MEDIUM,
+                        domain = domain,
+                        category = displayCategory,
+                        entity = meta.entity,
+                        reason = "Listed as $displayCategory (domain-level), owner unverified.",
+                        correlatedRisk = false,
+                        isOwnerUnverified = true,
+                        correlatedStaticSource = null
+                    )
                 }
-                val reasonText = when {
-                    isSingleFeedDomainLevelOnly && isVerified ->
-                        "Listed as $displayCategory (domain-level), owner unverified. Correlated static access: $sourceSummary."
-                    isSingleFeedDomainLevelOnly ->
-                        "Listed as $displayCategory (domain-level), owner unverified."
-                    isVerified ->
-                        "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
-                    else ->
-                        "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
+
+                val effectiveThreatLevel = if (!hasStaticTaint) DynamicThreatLevel.MEDIUM else sensitivity
+                val reasonText = if (hasStaticTaint) {
+                    "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
+                } else {
+                    "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
                 }
 
                 return DynamicAuditResult(
@@ -259,15 +277,14 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     category = displayCategory,
                     entity = meta.entity,
                     reason = reasonText,
-                    isVerifiedExfiltration = isVerified,
-                    correlatedStaticSource = if (sourceSummary.isNotEmpty()) sourceSummary else null
+                    correlatedRisk = hasStaticTaint,
+                    correlatedStaticSource = if (hasStaticTaint) sourceSummary else null
                 )
             }
 
             if (epMatch != null) {
-                val isVerified = staticTaintSources.isNotEmpty()
-                val sourceSummary = staticTaintSources.take(2).joinToString(", ")
-                val reasonText = if (isVerified) {
+                val effectiveThreatLevel = if (!hasStaticTaint) DynamicThreatLevel.MEDIUM else sensitivity
+                val reasonText = if (hasStaticTaint) {
                     "Correlated risk: App code accesses $sourceSummary and contacted tracking service ($epMatch)."
                 } else {
                     "Contacts known tracking/telemetry domain ($epMatch)."
@@ -276,51 +293,83 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 return DynamicAuditResult(
                     packet = packet,
                     classification = DynamicThreatClassification.COMMERCIAL_TRACKER,
-                    threatLevel = if (isVerified) DynamicThreatLevel.HIGH else DynamicThreatLevel.MEDIUM,
+                    threatLevel = effectiveThreatLevel,
                     domain = domain,
                     category = "Privacy / Telemetry",
                     entity = "Tracking Network",
                     reason = reasonText,
-                    isVerifiedExfiltration = isVerified,
-                    correlatedStaticSource = if (sourceSummary.isNotEmpty()) sourceSummary else null
+                    correlatedRisk = hasStaticTaint,
+                    correlatedStaticSource = if (hasStaticTaint) sourceSummary else null
                 )
             }
         }
 
-        // 7. Unclassified Third Party (Promote as correlated risk only when real privacy-to-network taint exists)
-        if (domain != null && staticTaintSources.isNotEmpty()) {
-            val sourceSummary = staticTaintSources.take(2).joinToString(", ")
-            return DynamicAuditResult(
-                packet = packet,
-                classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
-                threatLevel = DynamicThreatLevel.MEDIUM,
-                domain = domain,
-                category = "External Server + Privacy Path",
-                entity = "External Server",
-                reason = "Correlated risk: App code accesses $sourceSummary and connects to an external server.",
-                isVerifiedExfiltration = true,
-                correlatedStaticSource = sourceSummary
-            )
-        }
-
+        // 7. Unclassified External Host (no CORRELATED RISK tag and owner unverified)
         return DynamicAuditResult(
             packet = packet,
             classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
             threatLevel = DynamicThreatLevel.LOW,
             domain = domain ?: packet.dstIp,
-            category = "Unclassified",
-            entity = "Third Party",
-            reason = "Unclassified external endpoint.",
-            isVerifiedExfiltration = false
+            category = "External server (owner unverified)",
+            entity = "External server (owner unverified)",
+            reason = "External server contacted by app; domain ownership unverified.",
+            correlatedRisk = false,
+            isOwnerUnverified = true
         )
+    }
+
+    private val genericPackageTokens = setOf(
+        "com", "org", "net", "io", "co", "pk", "ru", "uk", "de",
+        "app", "android", "mobile", "client", "free", "pro", "lite",
+        "beta", "main", "ui", "sdk", "official", "new", "the",
+        "for", "and", "inc", "ltd", "llc", "dev", "studio", "apps", "tech"
+    )
+
+    private fun extractAppIdentityTokens(packageName: String?, appLabel: String?): Set<String> {
+        val tokens = mutableSetOf<String>()
+        packageName?.lowercase()?.split(Regex("[^a-z0-9]+"))?.forEach { tok ->
+            if (tok.length >= 3 && !genericPackageTokens.contains(tok)) tokens.add(tok)
+        }
+        appLabel?.lowercase()?.split(Regex("[^a-z0-9]+"))?.forEach { tok ->
+            if (tok.length >= 3 && !genericPackageTokens.contains(tok)) tokens.add(tok)
+        }
+        return tokens
+    }
+
+    private fun extractRegistrableLabel(matchedKey: String): String {
+        val parts = matchedKey.lowercase().split(".")
+        if (parts.size <= 2) return parts.firstOrNull() ?: ""
+        if (parts.size == 3 && parts[1].length <= 3 && parts[2].length == 2) return parts[0]
+        return parts[parts.size - 2]
+    }
+
+    private fun classifySourceSensitivity(sources: List<String>): DynamicThreatLevel {
+        if (sources.isEmpty()) return DynamicThreatLevel.MEDIUM
+        val highKeywords = listOf(
+            "imei", "sim", "telephony", "getdeviceid", "getsubscriberid",
+            "gps", "location", "contact", "account", "email",
+            "advertising", "android id", "gaid", "wi-fi", "mac",
+            "camera", "microphone", "clipboard", "device hardware id"
+        )
+        val mediumKeywords = listOf("database", "cursor", "contentresolver", "sqlite", "user records")
+
+        var hasMedium = false
+        for (src in sources) {
+            val lower = src.lowercase()
+            if (highKeywords.any { lower.contains(it) }) return DynamicThreatLevel.HIGH
+            if (mediumKeywords.any { lower.contains(it) }) hasMedium = true
+            else if (!lower.contains("file") && !lower.contains("storage")) hasMedium = true
+        }
+        return if (hasMedium) DynamicThreatLevel.MEDIUM else DynamicThreatLevel.LOW
     }
 
     private fun detectDnsTunneling(domain: String, packet: ParsedNetworkPacket): String? {
         if (packet.dnsQtype == null) return null
         val labels = domain.split(".")
         val maxLabel = labels.maxOfOrNull { it.length } ?: 0
+        // Conservative heuristic thresholds chosen below RFC 1035 maximums (63-char label, 253-char domain name)
         if (domain.length > 100 || maxLabel > 50) {
-            return "Abnormally long DNS query (${domain.length} chars, max label $maxLabel chars) indicative of DNS tunneling."
+            return "Abnormally long DNS query (${domain.length} chars, max label $maxLabel chars; heuristic thresholds 100/50 below RFC 1035 limits 253/63) indicative of DNS tunneling."
         }
         return null
     }

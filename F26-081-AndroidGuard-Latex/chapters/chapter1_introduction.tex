@@ -1,0 +1,150 @@
+\chapter{Introduction and Project Vision}
+\label{chap:introduction}
+
+\section{Project Overview}
+\textbf{AndroidGuard} is an automated privacy analysis and data leakage detection platform designed for the Android mobile operating system. The primary goal of the system is to protect user privacy by detecting unauthorized data leakage in Android applications. It accomplishes this by comparing the data an application actually accesses and transmits against the permissions it requests in its manifest and the data practices it discloses in its published privacy policy and Google Play Store Data Safety Section. If an application collects or transmits private user data without explicit permission or proper disclosure, the system flags this behavior as an unauthorized data leakage violation.
+
+AndroidGuard operates using a collaborative \textbf{Client-Server Architecture}:
+\begin{enumerate}
+    \item \textbf{Android Client (Mobile Application):} A native mobile application built with Kotlin and Jetpack Compose that runs directly on the user's Android smartphone. The client allows the user to select any installed application, computes cryptographic hashes on-device for instant cache lookups, captures outbound network traffic during application usage using an on-device local VPN service (isolated per application UID), renders clear and factual vulnerability findings, and exports complete PDF audit dossiers directly on the device.
+    \item \textbf{Analysis Server (Backend Engine):} A high-performance Python FastAPI server that coordinates all compute-intensive analysis pipelines. It manages background task queues, supervises static taint analysis with automatic failover, processes dynamic network streams against known tracking databases, scrapes developer privacy policies and Google Play Store disclosures, and utilizes a Large Language Model (LLM) to identify discrepancies between code behavior and legal policies.
+\end{enumerate}
+
+The platform unites four core technical pillars across its development roadmap:
+\begin{itemize}
+    \item \textbf{Resilient Static Analysis:} A dual-tier static pipeline combining FlowDroid taint tracking with a custom lightweight Smali AST fallback analyzer that prevents out-of-memory crashes on large applications.
+    \item \textbf{On-Device Dynamic Traffic Interception:} Continuous traffic capture via Android's local \texttt{VpnService}, filtering out operating system noise to focus strictly on the target application's traffic, identifying cleartext HTTP leaks, and mapping outbound destinations against tracker blocklists (Disconnect.me and EasyPrivacy).
+    \item \textbf{Policy and Store Scraping:} Automated extraction of published developer privacy policies and Google Play Store Data Safety Sections (DSS), treating missing policies as direct evidence of privacy non-compliance.
+    \item \textbf{LLM-Driven Discrepancy Verification:} Multi-source triangulation that feeds static code findings, runtime network packets, and legal policy text into an LLM to automatically generate an objective, explainable verdict on undisclosed data collection.
+\end{itemize}
+
+\section{Problem Statement}
+Smartphones have become the primary personal devices for billions of users, continuously collecting sensitive personal information such as precise GPS locations, contact books, device hardware identifiers, and communication logs. When users install applications from the official Google Play Store, they generally assume that these applications are safe and respect user privacy.
+
+However, empirical security research shows that many popular, benign applications secretly collect and exfiltrate sensitive user data. In most cases, this data harvesting is driven by embedded third-party advertising, analytics, and tracking Software Development Kits (SDKs). These SDKs frequently access private data and transmit it to external servers without requesting explicit user permission, without declaring the required permissions in \texttt{AndroidManifest.xml}, and without disclosing the practice in the application's published privacy policy.
+
+When an application uses or transmits personal user data without proper user permission or legal disclosure, it is an unauthorized \textbf{data leakage violation}.
+
+Existing security tools fail to address this problem effectively:
+\begin{itemize}
+    \item \textbf{Conventional Antivirus Software:} Focuses exclusively on identifying malicious software (malware, trojans, ransomware) and fails to detect privacy violations in otherwise benign applications.
+    \item \textbf{Network Domain Blockers (e.g., DuckDuckGo, TrackControl):} Simply match destination domain names against public blocklists and drop packets. They do not inspect actual data payloads, cannot determine what information is leaking, and do not verify whether the data transmission violates declared permissions or policies.
+    \item \textbf{Static Signature Tools (e.g., Exodus Privacy):} Only check for the static presence of known tracker SDKs from a pre-compiled database, without analyzing data flows or checking whether the application honors its privacy policy.
+    \item \textbf{Academic Research Tools (e.g., Lumen Privacy Monitor):} Relied on user-installed root Certificate Authority (CA) certificate injection to inspect traffic. Modern Android versions (Android 7.0 and above) block user CA certificates by default, making this technique unusable on modern non-rooted phones.
+    \item \textbf{Commercial SaaS Platforms (e.g., AppCensus):} Expensive enterprise B2B platforms designed for corporate compliance teams, rather than accessible tools for individual smartphone users.
+\end{itemize}
+
+Therefore, there is an absence of an accessible, unified platform that can detect unauthorized data leakage by directly comparing an application's multi-source empirical behavior (code-level data flows and runtime network packets) against its declared permissions and published privacy policies.
+
+\section{Problem Context and Motivation}
+The target operating system for this project is \textbf{Android}.
+
+\subsection{Importance of the Android Operating System Nowadays}
+Android is the dominant mobile operating system worldwide, holding over 70\% of the global market share and running on more than three billion active devices \cite{statcounter2024android}. Android powers smartphones across all economic segments and geographic regions, serving as the primary digital gateway for banking, healthcare management, government identity services, personal communication, and daily commerce.
+
+Because Android smartphones accompany users everywhere, they continuously gather intimate personal data through sensitive hardware and software interfaces. These include high-precision GPS sensors, cameras, microphones, biometric authenticators, stored photos, SMS databases, and unique persistent identifiers (such as IMEI, Android ID, and MAC addresses). Protecting personal data on Android is therefore one of the most critical digital privacy challenges in modern computing.
+
+\subsection{Research and Technical Motivation}
+The motivation for AndroidGuard is grounded in peer-reviewed empirical studies and practical engineering challenges:
+\begin{enumerate}
+    \item \textbf{Empirical Evidence of Benign App Leaks:} Academic research \cite{leontiadis2012silent, ren2018privacy} proves that benign applications available on Google Play routinely leak Personally Identifiable Information (PII) through background threads, Logcat logging, and inter-process communication. Users remain unaware of these leaks because the applications appear reputable and pass standard app-store malware screenings.
+    \item \textbf{Third-Party SDK Proliferation:} Host application developers frequently integrate third-party SDKs for monetization and analytics without understanding the full extent of the data those libraries secretly collect.
+    \item \textbf{Static Analysis Scalability Limits:} FlowDroid \cite{arzt2014flowdroid} is the academic gold standard for static taint tracking, but on mid-to-large modern APKs (such as YouTube or apps with complex reactive libraries), it suffers from combinatorial callgraph explosion, exhausting memory (OOM) or timing out. This necessitates a lightweight, crash-resilient static fallback engine.
+    \item \textbf{Modern Android Network Security Constraints:} Since Android 7.0 (API 24), applications by default do not trust user-added CA certificates. Systems that rely on man-in-the-middle certificate injection (such as Lumen) are obsolete on modern non-rooted devices. An on-device VPN service that isolates traffic per application UID is the only sustainable, non-root mechanism for continuous network inspection.
+    \item \textbf{Automating Privacy Policy Audits:} Privacy policies are written in complex legal language that ordinary users cannot evaluate. While Google Play requires a Data Safety Section, disclosures are self-reported and frequently contradict actual application behavior. Using Large Language Models (LLMs) to reason over natural language policies alongside empirical code and network evidence provides an automated solution to this problem.
+\end{enumerate}
+
+\section{Project Vision}
+The vision of AndroidGuard is to create an end-to-end, automated privacy auditing ecosystem that empowers everyday Android users and security researchers to inspect applications installed on their devices. By bridging the gap between technical program behavior and legal disclosures, the platform ensures that mobile applications are held accountable to their stated privacy commitments.
+
+\section{Project Objectives}
+The concrete objectives for the complete AndroidGuard project are:
+\begin{enumerate}
+    \item \textbf{Develop a Native Android Client:} Create an accessible mobile application in Kotlin and Jetpack Compose allowing users to inspect installed applications, initiate privacy scans, capture per-application network traffic via a local VPN, and export formal PDF audit dossiers.
+    \item \textbf{Engineer a Resilient Dual-Tier Static Engine:} Build a static analysis backend that pairs FlowDroid (Tier~1) with a custom lightweight Smali AST Fallback Analyzer (Tier~2) using the SuSi dataset \cite{rasthofer2014susi} to guarantee zero crashes on large applications.
+    \item \textbf{Validate Permissions with Axplorer:} Integrate the scientific Axplorer dataset \cite{backes2016axplorer} to cross-reference discovered source methods against \texttt{AndroidManifest.xml} declarations, eliminating dead-code false positives.
+    \item \textbf{Implement Continuous Dynamic Network Interception:} Build an on-device local \texttt{VpnService} pipeline that intercepts outbound IP traffic for the selected application UID, identifies cleartext HTTP leaks, and matches destination domains against Disconnect.me and EasyPrivacy blocklists.
+    \item \textbf{Automate Policy and Data Safety Scraping:} Develop a web scraping pipeline that extracts developer privacy policy texts and Google Play Store Data Safety Sections (DSS), treating missing policies as direct evidence of privacy violations.
+    \item \textbf{Construct an LLM Discrepancy Engine:} Build a reasoning pipeline that feeds static code traces, dynamic network packets, and legal policy disclosures into an LLM to automatically identify undeclared data collection and generate explainable findings.
+    \item \textbf{Implement Performance Optimizations:} Deploy a client-side SHA-256 pre-check caching protocol to deliver sub-second report retrieval for previously analyzed applications.
+    \item \textbf{Guarantee Quality Through Automated CI/CD:} Maintain automated test suites with a 100\% pass rate running on a multi-version Python matrix in GitHub Actions.
+\end{enumerate}
+
+\section{Project Scope}
+To maintain clarity throughout development, the project scope is defined as follows:
+
+\subsection{Included in Scope (In-Scope)}
+\begin{itemize}
+    \item \textbf{Target Operating System:} Android OS (API level 26 / Android 8.0 through modern Android versions).
+    \item \textbf{Target Application Category:} Benign mobile applications published on the official Google Play Store.
+    \item \textbf{Detection-Only Architecture:} The system is strictly designed to detect, analyze, and report unauthorized data leakage; it does not perform active runtime blocking or process termination.
+    \item \textbf{Static Bytecode Analysis (Iteration~1):} APK disassembly via Apktool, taint flow tracking via FlowDroid, parallel Smali AST instruction streaming, 3-tier structural proximity linking (Levels 1, 2, and 3), and Axplorer permission mapping.
+    \item \textbf{Dynamic Network Interception (Iteration~2):} On-device continuous traffic interception using Android's local \texttt{VpnService}, per-UID traffic isolation, Disconnect.me and EasyPrivacy tracker domain mapping, and cleartext HTTP leak detection.
+    \item \textbf{Privacy Policy and Store Scraping (Iteration~3):} Web extraction of published developer privacy policies and Google Play Store Data Safety Sections, including handling missing policy edge cases.
+    \item \textbf{LLM Policy-Code Discrepancy Checking (Iteration~4):} Cross-referencing empirical findings (static code flows + dynamic network payloads) against declared permissions and privacy policy text to produce final compliance verdicts.
+    \item \textbf{Client Features:} Sub-second SHA-256 pre-check caching, analysis history management, and on-device native PDF report generation.
+\end{itemize}
+
+\subsection{Excluded from Scope (Out-of-Scope)}
+\begin{itemize}
+    \item \textbf{Active Intrusion Prevention:} The system does not modify operating system kernels, inject runtime hooks into third-party processes, or block network packets in real time.
+    \item \textbf{Non-Android Platforms:} Apple iOS, desktop operating systems, and proprietary wearable platforms are excluded.
+    \item \textbf{Non-Play Store Applications:} Sideloaded or unofficial applications not hosted on the Google Play Store are excluded because they lack standardized Google Play Data Safety Sections and verified developer policy URLs necessary for compliance checking.
+    \item \textbf{Malware Removal:} The platform is not an antivirus tool designed to remove destructive malware, ransomware, or rootkits.
+\end{itemize}
+
+\section{Project Modules}
+The complete AndroidGuard platform is structured into six cooperative subsystems:
+\begin{enumerate}
+    \item \textbf{Mobile Client Subsystem (\texttt{android\_app/}):} Manages installed package discovery, computes client-side SHA-256 hashes, runs the local \texttt{VpnService} for target app traffic isolation, renders interactive finding cards, and exports multi-page PDF audit reports.
+    \item \textbf{Backend Orchestration Gateway (\texttt{api/}):} A FastAPI REST microservice that coordinates asynchronous worker queues, supervises execution timeouts, directs engine failover, and manages the SHA-256 JSON cache store.
+    \item \textbf{Tier-1 Primary Static Engine (FlowDroid):} Executes formal static taint analysis using FlowDroid and the SuSi threat catalog \cite{rasthofer2014susi} within a 15\,GB heap JVM harness bounded by a 30-minute safety timeout.
+    \item \textbf{Tier-2 Fallback Static Analyzer (\texttt{fallback\_analyzer/}):} A custom Python analyzer that decompiles APKs via Apktool, streams Smali bytecode line-by-line with linear $\mathcal{O}(N)$ memory complexity, and links sources and sinks using a 3-tier structural proximity model.
+    \item \textbf{Dynamic Network Analysis Subsystem:} Ingests continuously captured network traffic from the client VPN, filters outbound destinations against tracker blocklists (Disconnect.me and EasyPrivacy), and detects sensitive data transmitted over unencrypted HTTP.
+    \item \textbf{Policy Extraction and LLM Discrepancy Engine:} Scrapes developer privacy policies and Google Play Store Data Safety Sections, then uses an LLM prompt pipeline to correlate static and dynamic findings with legal policy text, producing an objective verdict on undisclosed data leakage.
+\end{enumerate}
+
+\section{Stakeholders and User Classes}
+The stakeholders and user classes of the AndroidGuard platform include:
+\begin{itemize}
+    \item \textbf{Everyday Android Users:} Smartphone users who want an accessible, understandable tool to verify whether their installed applications are secretly harvesting personal data without consent.
+    \item \textbf{Security and Privacy Researchers:} Analysts studying mobile tracking ecosystems, third-party advertising SDK behavior, and privacy policy compliance at scale.
+    \item \textbf{Android Application Developers:} Developers seeking to audit their own applications to ensure third-party SDK dependencies do not violate declared permissions or published privacy policies.
+    \item \textbf{Regulatory and Compliance Auditors:} Professionals evaluating mobile application compliance with international data protection laws such as GDPR and CCPA.
+    \item \textbf{Academic Evaluators:} University supervisors and evaluation committee members assessing the scientific rigor, engineering architecture, and validation of the project.
+\end{itemize}
+
+\section{Success Criteria}
+The success of the complete AndroidGuard project is measured against the following criteria:
+\begin{enumerate}
+    \item \textbf{Zero-Crash Static Analysis Baseline:} The static analysis pipeline must never terminate empty-handed or crash due to memory exhaustion. If FlowDroid encounters an out-of-memory error or exceeds its 30-minute timeout, the Fallback Analyzer must automatically engage and deliver findings.
+    \item \textbf{Accurate Permission Cross-Referencing:} Discovered source APIs must be validated against \texttt{AndroidManifest.xml} declarations using the Axplorer dataset to accurately eliminate dead-code false positives.
+    \item \textbf{Reliable On-Device Traffic Isolation:} The local VPN service must capture network traffic strictly for the selected application UID, successfully discarding extraneous system traffic without requiring root privileges.
+    \item \textbf{Automated Policy Discrepancy Detection:} The system must successfully extract privacy policies and Google Play Data Safety Sections, using the LLM engine to flag instances where data accessed in code or sent over the network was omitted from disclosures.
+    \item \textbf{Sub-Second Caching Response:} The mobile client and server cache check must return completed analysis results in under 0.5 seconds for previously analyzed applications.
+    \item \textbf{100\% Automated Test Pass Rate:} All unit and integration test suites must pass consistently across supported Python versions in local environments and within the GitHub Actions CI/CD pipeline.
+\end{enumerate}
+
+\section{Constraints and Assumptions}
+\subsection{Project Constraints}
+\begin{itemize}
+    \item \textbf{Server Memory Constraints:} FlowDroid requires up to 15\,GB of RAM for taint graph generation, necessitating automated failover to the lightweight fallback analyzer on memory-constrained servers.
+    \item \textbf{Mobile Network Bandwidth Limits:} Mobile devices cannot tolerate repeatedly uploading large APK binaries (50\,MB--100\,MB+), requiring a client-side SHA-256 pre-check caching protocol.
+    \item \textbf{Modern Android Security Architecture:} Android 7.0+ restricts user-installed CA certificates, preventing MITM decryption of HTTPS traffic without root; dynamic analysis must rely on VPN-level destination and packet metadata inspection.
+    \item \textbf{LLM Context and Token Economics:} Raw bytecode cannot be fed directly into an LLM due to context limits and hallucination risks; LLM reasoning must be applied strictly to summarized findings and natural language policy text.
+\end{itemize}
+
+\subsection{Project Assumptions}
+\begin{itemize}
+    \item The target application is installed on an Android handset running Android 8.0 (API 26) or higher.
+    \item The target application is indexed and available on the Google Play Store with an identifiable package name.
+    \item The user grants read permissions for installed package metadata and authorizes the local VPN service on the mobile device.
+\end{itemize}
+
+\section{Ethical, Legal and DEI Considerations}
+\begin{itemize}
+    \item \textbf{Protection of Personal Information:} AndroidGuard audits application binaries, network destination metadata, and public policy texts. It does not inspect, store, or transmit personal user files, photos, messages, or credentials.
+    \item \textbf{Alignment with Privacy Regulations:} The platform directly supports the core principles of the General Data Protection Regulation (GDPR) and the California Consumer Privacy Act (CCPA) by identifying instances where personal data is processed without legal basis or user consent.
+    \item \textbf{Responsible Auditing Practices:} All static disassembly, dynamic interception, and policy scraping are performed strictly for defensive transparency and compliance auditing, without altering third-party intellectual property or distributing patched binaries.
+    \item \textbf{Accessibility and User Inclusivity:} The mobile interface is designed following Android Material Design 3 accessibility guidelines, featuring high-contrast typography, clear status indicators, and intuitive workflows to make mobile privacy accessible to users of all technical backgrounds.
+\end{itemize}

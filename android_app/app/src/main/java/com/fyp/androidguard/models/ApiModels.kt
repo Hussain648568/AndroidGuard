@@ -25,6 +25,7 @@ data class StatusResponse(
 data class FindingNode(
     val type: String? = null,
     val kind: String? = null,
+    val flag: String? = null,
     @SerializedName("class") val className: String? = null,
     val method: String? = null,
     val target_signature: String? = null,
@@ -56,6 +57,11 @@ data class AnalysisReport(
     val cached: Boolean = false,
     val total_raw_findings: Int = 0,
     val definitive_leaks_count: Int = 0,
+    val tier1_outcome: String? = null,
+    val configured_timeout_seconds: Int? = null,
+    val static_coverage: String? = null,
+    val static_coverage_reason: String? = null,
+    val blind_spots: List<FindingNode> = emptyList(),
     val risk_assessment: RiskAssessment? = null,
     val findings: List<LeakFinding> = emptyList()
 )

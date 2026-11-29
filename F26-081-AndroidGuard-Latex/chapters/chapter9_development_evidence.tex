@@ -1,0 +1,255 @@
+\chapter{Project Management and Development Evidence}
+\label{chap:project_management}
+
+\section{Work Completed}
+At the conclusion of the FYP-I Final milestone, both \textbf{Iteration~1} and \textbf{Iteration~2} have been fully completed and empirically validated. Table~\ref{tab:work_completed} summarizes the completed deliverables across static analysis, dynamic VPN telemetry, threat intelligence, and reporting subsystems.
+
+\begin{table}[htbp]
+\centering
+\caption{Summary of Work Completed (Iterations 1 \& 2)}
+\label{tab:work_completed}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|p{6.5cm}|c|}
+\hline
+\textbf{Subsystem} & \textbf{Completed Deliverable} & \textbf{Implementation Details} & \textbf{Status} \\
+\hline
+\textbf{Mobile Client} & App Catalog, Search \& Queue & App discovery via \texttt{PackageManager}; sequential static scan queue, cancellation, and scan resume. & \textbf{100\%} \\
+\hline
+\textbf{Mobile Client} & Streaming SHA-256 \& Server Status & 64\,KB streaming hash calculator; configurable dev endpoint + \textit{Server Connected}/\textit{Offline} check. & \textbf{100\%} \\
+\hline
+\textbf{Dynamic Engine} & Non-Root Local \texttt{VpnService} & Package-isolated TUN via \texttt{addAllowedApplication()}, QUIC/IPv6 IPv4 fallback, protected relay. & \textbf{100\%} \\
+\hline
+\textbf{Dynamic Engine} & Packet Parser \& 4-Feed Matcher & Parses DNS QNAME, TLS SNI, cleartext HTTP PII, raw sockets against 4 threat catalogs (\texttt{threat\_intelligence.json}). & \textbf{100\%} \\
+\hline
+\textbf{Hybrid Correlation} & Sink Filter \& Two-Tier Labeling & Filters static non-network sinks; distinguishes \textit{Confirmed Cleartext Leak} vs.\ \textit{Correlated Leak Risk}. & \textbf{100\%} \\
+\hline
+\textbf{Reporting Engine} & Unified/Static Canvas PDF \& Cache & Separate Standalone Static vs.\ layman-friendly Unified PDFs, in-app previewer, and PDF cache deletion. & \textbf{100\%} \\
+\hline
+\textbf{Backend Gateway} & FastAPI Daemon \& Cache Store & Async routes for \texttt{/analyze}, \texttt{/status}, \texttt{/report}, \texttt{/cancel}, \texttt{/cache/check}; JSON store. & \textbf{100\%} \\
+\hline
+\textbf{Static Engine} & Tier-1 FlowDroid \& Tier-2 Fallback & 15\,GB FlowDroid harness (180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}) with zero-disk DEX/AXML + Smali fallback & \textbf{100\%} \\
+\hline
+\textbf{Quality Assurance} & Pytest, Android JUnit \& Benchmark & 49 domain tests (41 \texttt{pytest} + 8 Android domain JUnit, excluding \texttt{ExampleUnitTest}) + split benchmark & \textbf{100\%} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Work Remaining (FYP-II Scope Only)}
+Table~\ref{tab:work_remaining} outlines the remaining development work scheduled strictly for FYP-II (Iterations~3 and~4).
+
+\begin{table}[htbp]
+\centering
+\caption{Roadmap of Work Remaining Across FYP-II}
+\label{tab:work_remaining}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|p{6.5cm}|c|}
+\hline
+\textbf{Iteration} & \textbf{Target Subsystem} & \textbf{Planned Deliverables} & \textbf{Target Milestone} \\
+\hline
+\textbf{Iteration 3} & Legal Policy Scraping & Headless browser scraper extracting developer privacy policies and Google Play Store DSS declarations. & FYP-II Mid-Evaluation \\
+\hline
+\textbf{Iteration 3} & Missing Policy Detection & Flags Play Store apps lacking accessible privacy policies when telemetry is observed. & FYP-II Mid-Evaluation \\
+\hline
+\textbf{Iteration 4} & LLM Policy-to-Flow Mapping & Maps observed static/runtime flows against scraped policy/DSS claims to flag undeclared collection. & FYP-II Final Defense \\
+\hline
+\textbf{Iteration 4} & Extended Empirical Evaluation & Large-scale evaluation across 50+ Play Store apps measuring scraper reliability and compliance F1. & FYP-II Final Defense \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Individual Responsibilities}
+The technical responsibilities between the two team members are partitioned across subsystem boundaries:
+
+\begin{itemize}
+    \item \textbf{Musab Ahmad (Lead Mobile \& Gateway Engineer):}
+    \begin{itemize}
+        \item Architectural design and implementation of the native Android client in Kotlin and Jetpack Compose.
+        \item Package enumeration via Android's native \texttt{PackageManager} and search filtering.
+        \item Development of the on-device 64\,KB streaming SHA-256 hash calculator (\texttt{CryptoUtils.kt}).
+        \item Development of the Android Foreground Service (\texttt{AnalysisForegroundService.kt}) for persistent background audit supervision.
+        \item Engineering of the zero-dependency on-device Canvas PDF report generator (\texttt{ReportExporter.kt}).
+        \item Implementation of the backend REST gateway, routing endpoints, and SHA-256 caching store in FastAPI (\texttt{api/main.py}).
+    \end{itemize}
+    \item \textbf{Hussain Anees (Lead Static Analysis \& Reverse Engineering Engineer):}
+    \begin{itemize}
+        \item Construction of the Tier-1 FlowDroid JVM execution harness and timeout supervisor (\texttt{run\_flowdroid.py}).
+        \item Design and implementation of the custom Python Tier-2 Smali AST Fallback Analyzer (\texttt{fallback\_analyzer/}).
+        \item Multi-threaded bytecode disassembly using \texttt{Apktool} and streaming regex instruction scanner (\texttt{scanner.py}).
+        \item Ingestion and canonical descriptor normalization of the SuSi source/sink threat catalog (\texttt{susi\_loader.py}).
+        \item Integration of the Axplorer Android framework and SDK permission mapping datasets (\texttt{permission\_mapper.py}).
+        \item Development of the 3-tier structural proximity linker (\texttt{linker.py}) and confidence scoring engine (\texttt{scorer.py}).
+        \item Formulation of the 19 automated unit and integration Pytest suites and GitHub Actions CI/CD matrix.
+    \end{itemize}
+\end{itemize}
+
+\section{Contribution of Each Team Member}
+Table~\ref{tab:team_contribution} documents the equitable workload distribution across all project domains, reflecting a balanced 50\% / 50\% team contribution.
+
+\begin{table}[htbp]
+\centering
+\caption{Workload Breakdown and Team Contribution Distribution}
+\label{tab:team_contribution}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|c|c|p{7cm}|}
+\hline
+\textbf{Project Domain / Module} & \textbf{Musab Ahmad} & \textbf{Hussain Anees} & \textbf{Primary Ownership Scope} \\
+\hline
+\textbf{Mobile Client \& Jetpack Compose} & 80\% & 20\% & Musab led UI, state flow, and on-device PDF generation; Hussain assisted with API model sync. \\
+\hline
+\textbf{Backend Gateway \& Caching} & 70\% & 30\% & Musab led FastAPI endpoints and SHA-256 cache queries; Hussain integrated worker tasks. \\
+\hline
+\textbf{Static Analysis \& Fallback Engine} & 20\% & 80\% & Hussain led Smali AST scanner, proximity linker, and FlowDroid harness; Musab integrated subprocess calls. \\
+\hline
+\textbf{Datasets \& Permission Mapping} & 25\% & 75\% & Hussain led Axplorer and SuSi ingestion; Musab coordinated manifest permission extraction. \\
+\hline
+\textbf{Quality Assurance \& CI/CD} & 45\% & 55\% & Hussain authored static analysis unit tests; Musab authored API contract tests and CI/CD workflow. \\
+\hline
+\textbf{Project Documentation \& Reports} & 50\% & 50\% & Joint authoring, review, LaTeX formatting, and diagram design. \\
+\hline
+\hline
+\textbf{Overall Contribution} & \textbf{50\%} & \textbf{50\%} & \textbf{Equal partnership across all project milestones.} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Repository and Version Control Evidence}
+The project codebase is hosted on GitHub under a private organization repository:
+\begin{itemize}
+    \item \textbf{Repository URL:} \texttt{https://github.com/Hussain648568/AndroidGuard}
+    \item \textbf{Primary Branch:} \texttt{main}
+    \item \textbf{Version Control Workflow:} Feature-branch model with pull requests, peer code reviews, and automated CI/CD testing on every push.
+\end{itemize}
+
+Figure~\ref{fig:github_repo_main} displays the official GitHub repository overview, showcasing the folder structure, project modules, and latest commit status.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{ThesisFigs/github_repo_main.png}
+    \caption{AndroidGuard Official GitHub Repository Structure and Overview}
+    \label{fig:github_repo_main}
+\end{figure}
+
+\section{Milestones and Commit Evidence}
+Figure~\ref{fig:github_commit_history} presents the verified GitHub commit history, illustrating consistent collaborative contributions between Musab Ahmad and Hussain Anees.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{ThesisFigs/github_commit_history.png}
+    \caption{GitHub Commit History Demonstrating Phased Development and Collaboration}
+    \label{fig:github_commit_history}
+\end{figure}
+
+Table~\ref{tab:commit_audit} summarizes the chronological milestone commits recorded in the repository.
+
+\begin{table}[htbp]
+\centering
+\caption{Chronological Git Commit History and Milestone Traceability}
+\label{tab:commit_audit}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|c|l|p{7.5cm}|}
+\hline
+\textbf{Commit} & \textbf{Author} & \textbf{Date} & \textbf{Milestone Description and Scope} \\
+\hline
+\texttt{26ec2ea} & Musab Ahmad & 2026-10-15 & Enhance GitHub Actions CI pipeline, add requirements.txt, update documentation. \\
+\hline
+\texttt{8b1b12c} & Musab Ahmad & 2026-10-11 & Rename audit history to analysis history; remove heuristic risk scores. \\
+\hline
+\texttt{ce85831} & Musab Ahmad & 2026-10-11 & Instant client-side SHA-256 cache check, audited app badges, direct report viewer. \\
+\hline
+\texttt{ed7f133} & Musab Ahmad & 2026-10-11 & Add SHA-256 caching, analysis history tab, and on-device PDF export engine. \\
+\hline
+\texttt{e2a5f47} & Musab Ahmad & 2026-10-11 & Implement 30-min timeouts, strict conditional fallback, and Foreground Service. \\
+\hline
+\texttt{1789172} & Musab Ahmad & 2026-10-08 & Restore FlowDroid in backend, redesign frontend with Material 3 cards and search. \\
+\hline
+\texttt{9bef0c0} & Musab Ahmad & 2026-10-08 & Refine Android UI with Material 3, load installed apps, integrate API polling. \\
+\hline
+\texttt{e82cfa9} & Hussain Anees & 2026-10-07 & Fix legacy tests and synchronize automated unit test suite. \\
+\hline
+\texttt{3a7ecb6} & Hussain Anees & 2026-10-07 & Initial commit for Fallback Analyzer, SuSi loader, and CI/CD configuration. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Tools and Tool-Assisted Development}
+Development of AndroidGuard leveraged industry-standard development and automation tools:
+\begin{itemize}
+    \item \textbf{Integrated Development Environments (IDEs):} Android Studio (Iguana / Jellyfish) for Kotlin and Jetpack Compose development; Visual Studio Code and PyCharm for Python backend and static engine development.
+    \item \textbf{Version Control \& Collaboration:} Git 2.44 and GitHub for distributed revision control, issue tracking, and code reviews.
+    \item \textbf{Reverse Engineering Utilities:} \texttt{Apktool} 2.9.3 for decoding APK binaries into Smali assembly and resources.
+    \item \textbf{Testing \& CI/CD Automation:} \texttt{pytest} 9.1 for local test execution; GitHub Actions for automated multi-version Python regression testing.
+    \item \textbf{Architecture \& Diagramming:} Draw.io for UML sequence diagrams, activity flowcharts, and system architecture visualization.
+\end{itemize}
+
+\section{External Components and Dependencies}
+The platform utilizes verified third-party open-source components and datasets:
+\begin{itemize}
+    \item \textbf{Mobile Libraries:} Jetpack Compose (BOM 2024.02), AndroidX Lifecycle, Retrofit 2.9.0, OkHttp 4.12.0, Kotlin Coroutines 1.7.3.
+    \item \textbf{Backend Libraries:} FastAPI 0.110.0, Uvicorn 0.28.0, Pydantic, psutil.
+    \item \textbf{Static Analysis Engines:} FlowDroid 2.15.1, OpenJDK 17.
+    \item \textbf{Scientific Threat Datasets:} SuSi Source and Sink Threat Catalog \cite{rasthofer2014susi}; Axplorer Android Framework and SDK Permission Datasets \cite{backes2016axplorer}.
+\end{itemize}
+
+\section{External Tool, API, Dataset, and GenAI Disclosure (Form 13)}
+In accordance with \textbf{Form~13} (External Tool / API / GenAI Disclosure Sheet) and responsible academic ownership requirements, Table~\ref{tab:form13_disclosure} defines the exact boundary between external tools, third-party datasets, AI coding assistants, and original student engineering contributions.
+
+\begin{table}[htbp]
+\centering
+\caption{Form 13 --- External Tool, Dataset, API, and GenAI Disclosure Sheet}
+\label{tab:form13_disclosure}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|p{3cm}|p{2.8cm}|c|p{4.3cm}|p{4.3cm}|}
+\hline
+\textbf{Tool / API / Model / Dataset} & \textbf{Used In Which Part?} & \textbf{Category} & \textbf{Student Contribution Beyond Tool} & \textbf{Validation \& Risk Control} \\
+\hline
+\textbf{FlowDroid 2.15.1 \& Apktool 2.9.3} & Tier-1 static engine \& Smali disassembly & Support / Engine & Built timeout watchdog, XML-to-JSON parser, Tier-2 streaming Smali AST fallback, 3-tier linker, and Axplorer dead-code pruner. & 15 unit tests in \texttt{fallback\_analyzer/tests/}; fail-safe switch to Tier-2 on OOM/timeout. \\
+\hline
+\textbf{SuSi \& Axplorer Datasets} & Static source/sink \& permission mapping & Support Dataset & Normalized type descriptors; pruned dead code against \texttt{AndroidManifest.xml}; filtered non-network sinks via \texttt{isNetworkSink()}. & Verified dead-code elimination via \texttt{test\_scorer.py} and real APKs (\textit{File Viewer}). \\
+\hline
+\textbf{Disconnect.me, EasyPrivacy \& URLhaus Feeds} & Dynamic threat intelligence (\texttt{threat\_intelligence.json}) & Support Dataset & Engineered ingestion script (\texttt{fetch\_threat\_datasets.py}), mobile ad SDK seeds, CDN benign separation, and two-tier labeling. & Validated via 16 Python dynamic tests, 7 Kotlin JUnit tests, and 18-case ground-truth suite (0\% FPR). \\
+\hline
+\textbf{Android SDK (\texttt{VpnService}, \texttt{PdfDocument}, Jetpack Compose)} & On-device capture, UI \& PDF export & Support API & Engineered custom TUN-to-protected-socket UDP/TCP relay, DNS/TLS SNI/HTTP PII parser, QUIC/IPv6 fallback, and layout engine. & Verified on physical handsets (\textit{Bookkaru}, \textit{File Viewer}, \textit{Calculator}) and JUnit packet round-trip tests. \\
+\hline
+\textbf{FastAPI / Uvicorn / Retrofit} & Client-server gateway \& cache check & Support Framework & Designed async queue, SHA-256 pre-check protocol, local dev fallback chain, sequential scan queue, and cancel/resume flow. & Tested via 5 FastAPI \texttt{TestClient} endpoint integration tests + real Wi-Fi phone audits. \\
+\hline
+\textbf{GenAI Coding Assistants (LLM Chat/IDE Agents)} & Prototyping, boilerplate Compose/LaTeX drafting \& refactoring & Support / Core-assist & Students specified architecture, rejected overclaiming labels/entropy heuristics after \textit{File Viewer} \& \textit{Bookkaru} audits, and verified every module manually. & 100\% code inspected and verified via 49 domain tests (41 \texttt{pytest} + 8 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split benchmark, and physical device testing. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Risks and Mitigation}
+Table~\ref{tab:risks_mitigation} details the primary technical risks encountered and their engineering mitigations.
+
+\begin{table}[htbp]
+\centering
+\caption{Technical Risk Register and Engineering Mitigations}
+\label{tab:risks_mitigation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|p{4.5cm}|p{6cm}|c|}
+\hline
+\textbf{Risk Category} & \textbf{Risk Description} & \textbf{Engineering Mitigation Applied} & \textbf{Status} \\
+\hline
+\textbf{Memory Exhaustion} & FlowDroid IFDS graph solving causes JVM OOM crashes on large apps. & Enforced configurable 180\,s Tier-1 default timeout ceiling; built zero-disk DEX/AXML + Smali Fallback Analyzer with linear streaming. & \textbf{Mitigated} \\
+\hline
+\textbf{Network Latency} & Uploading 50\,MB+ APK binaries on repeat audits exhausts mobile data. & Implemented client-side SHA-256 pre-check query, returning verified reports in $<0.5$\,s. & \textbf{Mitigated} \\
+\hline
+\textbf{False Positive Leaks} & Unused SDK methods, internal sinks, or benign CDNs flagged as exfiltration. & Applied Axplorer pruning, \texttt{isNetworkSink()}, CDN separation, and \textit{Confirmed} vs.\ \textit{Correlated} labels. & \textbf{Mitigated} \\
+\hline
+\textbf{QUIC/IPv6 Evasion} & Dual-stack apps bypass IPv4 TLS SNI capture over UDP:443 or IPv6. & Dropped \texttt{UDP:443} QUIC and captured IPv6 routes (\texttt{::/0}) to enforce IPv4 TCP fallback. & \textbf{Mitigated} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Security, Privacy, and Current Limitations}
+Because AndroidGuard is a privacy-auditing tool, it enforces strict operational boundaries:
+\begin{itemize}
+    \item \textbf{Non-Root Isolation \& Zero Private Data Harvesting:} Per-app VPN inspection operates via \texttt{addAllowedApplication()} without fake root CAs or APK modification, storing only endpoint metadata and user-triggered sessions locally.
+    \item \textbf{Documented Dynamic Blind Spots:} Non-root passive SNI inspection cannot read inside Encrypted Client Hello (ECH), encrypted DNS-over-HTTPS (DoH), or hard UDP-only QUIC clients without breaking stock Android security boundaries.
+    \item \textbf{Development Transport Boundary:} Local LAN Wi-Fi testing uses configurable HTTP endpoints (\texttt{192.168.x.x:8080}); cloud deployment in production requires TLS reverse-proxy termination (HTTPS on port~443).
+\end{itemize}

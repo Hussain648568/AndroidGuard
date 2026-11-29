@@ -51,10 +51,39 @@ object ReportExporter {
     private fun friendlyLevelTag(flow: DynamicFlowSummary): String {
         return when {
             flow.threatLevel == "CRITICAL" -> "CRITICAL ALERT"
+            flow.isOwnerUnverified -> "External server (owner unverified)"
             flow.threatLevel == "HIGH" -> "HIGH RISK"
             flow.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name -> "AD / TRACKER"
             flow.threatLevel == "BENIGN" -> "SAFE / APP SERVER"
-            else -> "THIRD-PARTY"
+            flow.classification == DynamicThreatClassification.UNKNOWN_THIRD_PARTY.name -> {
+                if (flow.category.contains("CDN", ignoreCase = true) || flow.category.contains("Content", ignoreCase = true)) {
+                    "CONTENT / CDN"
+                } else {
+                    "External server (owner unverified)"
+                }
+            }
+            else -> "External server (owner unverified)"
+        }
+    }
+
+    private fun buildStaticCoverageSummary(staticReport: AnalysisReport): String {
+        val tier = when {
+            staticReport.engine.equals("Fallback", ignoreCase = true) -> "Tier-2 Fallback"
+            staticReport.engine.equals("FlowDroid", ignoreCase = true) -> "Tier-1 FlowDroid"
+            else -> staticReport.engine ?: "Static Engine"
+        }
+        val customReason = staticReport.static_coverage_reason
+        if (!customReason.isNullOrBlank()) {
+            return customReason
+        }
+        val outcome = staticReport.tier1_outcome ?: if (tier.contains("FlowDroid")) "success" else "fallback engaged"
+        val timeout = staticReport.configured_timeout_seconds?.let { "timeout=${it}s" } ?: "timeout=180s"
+        val bsCount = staticReport.blind_spots.size
+        val isLimited = staticReport.static_coverage == "limited" || bsCount >= 25
+        return if (isLimited) {
+            "$tier; $outcome ($timeout); limited (blind_spots=$bsCount)"
+        } else {
+            "$tier; $outcome ($timeout)"
         }
     }
 
@@ -86,7 +115,9 @@ object ReportExporter {
     private fun riskTagForFlow(flow: DynamicFlowSummary): String {
         return when {
             flow.classification == DynamicThreatClassification.PLAINTEXT_PII.name -> " [CONFIRMED LEAK]"
-            flow.isVerifiedExfiltration -> " [CORRELATED RISK]"
+            flow.isOwnerUnverified -> ""
+            flow.classification == DynamicThreatClassification.UNKNOWN_THIRD_PARTY.name -> ""
+            flow.correlatedRisk -> " [CORRELATED RISK]"
             else -> ""
         }
     }
@@ -159,10 +190,16 @@ object ReportExporter {
     fun shareDynamicSessionText(context: Context, session: DynamicAuditSessionSummary) {
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(session.timestampMs))
         val uniqueCount = session.flows.size
-        val trackerCount = session.flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name }
+        val trackerCount = session.flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name && !it.isOwnerUnverified }
+        val ownerUnverifiedCount = session.flows.count { it.isOwnerUnverified }
         val criticalCount = session.flows.count { it.threatLevel == "CRITICAL" || it.threatLevel == "HIGH" }
         val confirmedCount = session.flows.count { it.classification == DynamicThreatClassification.PLAINTEXT_PII.name }
-        val correlatedCount = session.flows.count { it.isVerifiedExfiltration && it.classification != DynamicThreatClassification.PLAINTEXT_PII.name }
+        val correlatedCount = session.flows.count {
+            it.correlatedRisk &&
+                !it.isOwnerUnverified &&
+                it.classification != DynamicThreatClassification.PLAINTEXT_PII.name &&
+                it.classification != DynamicThreatClassification.UNKNOWN_THIRD_PARTY.name
+        }
 
         val sb = StringBuilder()
         sb.appendLine("ANDROIDGUARD PRIVACY AUDIT SUMMARY")
@@ -170,7 +207,7 @@ object ReportExporter {
         sb.appendLine("Application: ${session.appName} (${session.packageName})")
         sb.appendLine("Session Date: $dateStr")
         sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, confirmedCount, correlatedCount, false)}")
-        sb.appendLine("Unique Servers: $uniqueCount | Trackers: $trackerCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
+        sb.appendLine("External Servers: $uniqueCount | Trackers: $trackerCount | Listed, owner unverified: $ownerUnverifiedCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
         sb.appendLine("Traffic Volume: Sent ${formatBytes(session.totalBytesSent)} / Received ${formatBytes(session.totalBytesReceived)}")
         sb.appendLine()
         sb.appendLine("EXTERNAL SERVERS CONTACTED ($uniqueCount Unique):")
@@ -368,20 +405,34 @@ object ReportExporter {
             color = Color.rgb(240, 245, 250)
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(36f, y, 559f, y + 54f, 6f, 6f, targetBoxPaint)
+        val staticCoverageText = staticReport?.let { buildStaticCoverageSummary(it) }
+        val coverageLines = staticCoverageText?.let { wrapText("Static coverage: $it", 82) } ?: emptyList()
+        val targetBoxHeight = 54f + (coverageLines.size * 12f)
+        canvas.drawRoundRect(36f, y, 559f, y + targetBoxHeight, 6f, 6f, targetBoxPaint)
         canvas.drawText("TARGET APPLICATION: $appName", 48f, y + 20f, headerPaint)
         val pkgLine = "Package: ${packageName ?: "Installed App"} | Scan ID: ${staticReport?.sha256?.take(24) ?: "On-Device Session"}"
         canvas.drawText(pkgLine.take(86), 48f, y + 38f, textPaint)
-        y += 70f
+        var targetY = y + 52f
+        for (cLine in coverageLines) {
+            canvas.drawText(cLine, 48f, targetY, subtitlePaint)
+            targetY += 12f
+        }
+        y += targetBoxHeight + 16f
 
         // Section 1: Unified / Live Dynamic Network Summary (when dynamicSession is present)
         if (dynamicSession != null) {
             val flows = dynamicSession.flows
             val uniqueEndpointsCount = flows.size
-            val trackerCount = flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name }
+            val trackerCount = flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name && !it.isOwnerUnverified }
+            val ownerUnverifiedCount = flows.count { it.isOwnerUnverified }
             val criticalCount = flows.count { it.threatLevel == "CRITICAL" || it.threatLevel == "HIGH" }
             val confirmedCount = flows.count { it.classification == DynamicThreatClassification.PLAINTEXT_PII.name }
-            val correlatedCount = flows.count { it.isVerifiedExfiltration && it.classification != DynamicThreatClassification.PLAINTEXT_PII.name }
+            val correlatedCount = flows.count {
+                it.correlatedRisk &&
+                    !it.isOwnerUnverified &&
+                    it.classification != DynamicThreatClassification.PLAINTEXT_PII.name &&
+                    it.classification != DynamicThreatClassification.UNKNOWN_THIRD_PARTY.name
+            }
 
             val verdictText = buildPlainVerdict(
                 appName = appName,
@@ -399,7 +450,7 @@ object ReportExporter {
 
             val dynBoxColor = when {
                 confirmedCount > 0 || correlatedCount > 0 || criticalCount > 0 -> Color.rgb(255, 235, 238)
-                trackerCount > 0 -> Color.rgb(255, 243, 224)
+                trackerCount > 0 || ownerUnverifiedCount > 0 -> Color.rgb(255, 243, 224)
                 else -> Color.rgb(232, 245, 233)
             }
             val dynBoxPaint = Paint().apply {
@@ -417,7 +468,7 @@ object ReportExporter {
             }
             boxY += 4f
             canvas.drawText(
-                "External Servers: $uniqueEndpointsCount   |   Ad / Trackers: $trackerCount   |   Data: Sent ${formatBytes(dynamicSession.totalBytesSent)} / Recv ${formatBytes(dynamicSession.totalBytesReceived)}",
+                "External Servers: $uniqueEndpointsCount | Trackers: $trackerCount | Listed, owner unverified: $ownerUnverifiedCount | Data: Sent ${formatBytes(dynamicSession.totalBytesSent)} / Recv ${formatBytes(dynamicSession.totalBytesReceived)}",
                 48f, boxY, boldPaint
             )
             boxY += 16f

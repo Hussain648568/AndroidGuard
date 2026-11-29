@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """
 AndroidGuard Iteration 2 - Controlled Ground-Truth Evaluation Benchmark
-Measures Precision, Recall, F1-Score, and False-Positive Rate across:
-  1. Controlled Leaking / Tracking / Malicious Network Flows (Positive Set)
-  2. Real Benign App & CDN Flows (Negative Set, including File Viewer & Bookkaru regression cases)
+Strictly separates:
+  (a) Synthetic Ground-Truth Cases (used for headline Precision / Recall / F1 / FPR, asserting exact classification + severity)
+  (b) Real-App Regression Cases (tracked separately so headline metrics do not double-count regression tuning)
 """
 
 import os
 import sys
+import tempfile
+import zipfile
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT_DIR)
 
+from api.coverage import assess_static_coverage
 from dynamic_auditor.packet_parser import ParsedPacket, ProtocolType
 from dynamic_auditor.threat_matcher import (
     ThreatClassification,
@@ -48,189 +51,271 @@ def make_packet(
     )
 
 
+def _is_alert(classification: ThreatClassification, threat_level: ThreatLevel) -> bool:
+    return (
+        classification in {
+            ThreatClassification.COMMERCIAL_TRACKER,
+            ThreatClassification.PLAINTEXT_PII,
+            ThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
+            ThreatClassification.MALWARE_C2,
+            ThreatClassification.RAW_IP_EXFILTRATION,
+        }
+        or threat_level in {ThreatLevel.MEDIUM, ThreatLevel.HIGH, ThreatLevel.CRITICAL}
+    )
+
+
 def run_benchmark():
     dataset_path = os.path.join(ROOT_DIR, "datasets", "trackers", "threat_intelligence.json")
     matcher = ThreatMatcher(dataset_path=dataset_path)
 
-    # (case_name, packet, first_party, static_sources, expected_is_risk_or_tracker)
-    cases = [
-        # --- POSITIVE GROUND-TRUTH CASES (Must be flagged: Tracker, Suspicious, Confirmed HTTP Leak, or Correlated Risk) ---
+    # (name, pkt, fp_hints, static_srcs, pkg_name, app_label, expected_alert, exp_cls, exp_lvl, exp_corr, exp_unverified)
+    synthetic_cases = [
+        # --- (a) SYNTHETIC GROUND-TRUTH POSITIVES ---
         (
             "HTTP Cleartext IMEI+GPS Leak",
             make_packet("api.insecure-collect.com", dst_port=80, is_plaintext_http=True, detected_pii=["imei", "lat"]),
-            [],
-            ["Device Hardware ID (IMEI / SIM)"],
-            True,
+            [], ["Device Hardware ID (IMEI / SIM)"], None, None,
+            True, ThreatClassification.PLAINTEXT_PII, ThreatLevel.HIGH, True, False,
         ),
         (
-            "HTTPS Tracker + Static Location Correlation",
+            "Vendor Analytics + Sensitive IMEI Source Stays HIGH",
+            make_packet("app.adjust.com"),
+            [], ["Device Hardware ID (IMEI / SIM)"], "com.example.shop", "ShopDemo",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.HIGH, True, False,
+        ),
+        (
+            "HTTPS Tracker + GPS Correlation",
             make_packet("graph.facebook.com"),
-            [],
-            ["GPS Location Data"],
-            True,
+            [], ["GPS Location Data"], "com.example.shop", "ShopDemo",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.HIGH, True, False,
         ),
         (
-            "PostHog Analytics Endpoint (Bookkaru regression)",
-            make_packet("eu.i.posthog.com"),
-            ["bookkaru.com"],
-            [],
-            True,
+            "Rule 6a: Tracker Keyword Overrides Disconnect Content",
+            make_packet("report.appmetrica.yandex.net"),
+            [], ["GPS Location Data"], "com.example.demo", "DemoApp",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.HIGH, True, False,
         ),
         (
-            "Firebase Logging Telemetry on Content Domain",
-            make_packet("firebaselogging-pa.googleapis.com"),
-            ["bookkaru.com"],
-            [],
-            True,
+            "Tracker + DB-Only Taint -> MEDIUM",
+            make_packet("app.adjust.com"),
+            [], ["Stored App Database / User Records"], "com.example.demo", "DemoApp",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, True, False,
         ),
         (
-            "Mobile Ad SDK (Liftoff/Vungle - File Viewer regression)",
-            make_packet("ads.liftoff.io"),
-            [],
-            [],
-            True,
-        ),
-        (
-            "Mobile Ad SDK (Unity Ads)",
+            "Mobile Ad SDK Untainted Baseline -> MEDIUM",
             make_packet("unityads.unity3d.com"),
-            [],
-            [],
-            True,
+            [], [], "com.example.game", "GameDemo",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "Own-Brand Root Domain Capped at MEDIUM (Owner Unverified)",
+            make_packet("facebook.com"),
+            [], ["Device Hardware ID (IMEI / SIM)"], "com.acme.facebook", "Facebook Lite",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, True,
         ),
         (
             "Dynamic DNS Attacker C2 Tunnel",
             make_packet("drop-loot.duckdns.org"),
-            [],
-            [],
-            True,
+            [], [], None, None,
+            True, ThreatClassification.SUSPICIOUS_INFRASTRUCTURE, ThreatLevel.CRITICAL, False, False,
         ),
         (
             "Disposable Exfiltration Webhook Bin",
             make_packet("capture-123.webhook.site"),
-            [],
-            [],
-            True,
+            [], [], None, None,
+            True, ThreatClassification.SUSPICIOUS_INFRASTRUCTURE, ThreatLevel.CRITICAL, False, False,
         ),
         (
-            "Strict DNS Tunneling Exfiltration (>50 char label)",
+            "DNS Tunneling Threshold (>50 char label)",
             make_packet(("a" * 58) + ".exfil-dns.org", dst_ip="8.8.8.8", dst_port=53, protocol=ProtocolType.UDP, dns_qtype=1),
-            [],
-            [],
-            True,
+            [], [], None, None,
+            True, ThreatClassification.SUSPICIOUS_INFRASTRUCTURE, ThreatLevel.HIGH, False, False,
         ),
         (
             "Raw IP Backdoor Port Socket",
             make_packet(None, dst_ip="198.51.100.44", dst_port=4444, is_raw_ip=True),
-            [],
-            [],
-            True,
+            [], [], None, None,
+            True, ThreatClassification.RAW_IP_EXFILTRATION, ThreatLevel.HIGH, False, False,
         ),
-        # --- NEGATIVE GROUND-TRUTH CASES (Benign infrastructure/apps: must NOT trigger tracker/leak alerts) ---
+        # --- (a) SYNTHETIC GROUND-TRUTH NEGATIVES / LOW NON-ALERTS ---
         (
-            "First-Party App Backend (Bookkaru)",
-            make_packet("app.bookkaru.com"),
-            ["bookkaru.com"],
-            [],
-            False,
+            "First-Party Inferred App Backend",
+            make_packet("api.examplebank.com"),
+            ["examplebank.com"], [], "com.examplebank.app", "ExampleBank",
+            False, ThreatClassification.FIRST_PARTY, ThreatLevel.BENIGN, False, False,
         ),
         (
-            "Google Static Fonts CDN (File Viewer regression)",
-            make_packet("fonts.gstatic.com"),
-            [],
-            ["Device Files & Storage"],
-            False,
+            "Tracker + Files-Only Taint Downgraded to LOW",
+            make_packet("app.adjust.com"),
+            [], ["Device Files & Storage"], "com.example.demo", "DemoApp",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.LOW, True, False,
         ),
         (
-            "Google Fonts CSS CDN",
+            "Benign Google Fonts CSS CDN With Files Taint",
             make_packet("fonts.googleapis.com"),
-            [],
-            ["Device Files & Storage"],
-            False,
-        ),
-        (
-            "Google Core Cloud Content Host",
-            make_packet("www.google.com"),
-            ["bookkaru.com"],
-            [],
-            False,
-        ),
-        (
-            "Google Clients4 Service Host",
-            make_packet("clients4.google.com"),
-            ["bookkaru.com"],
-            [],
-            False,
+            [], ["Device Files & Storage"], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
         ),
         (
             "Google User Content Image CDN",
             make_packet("lh3.googleusercontent.com"),
-            [],
-            [],
-            False,
+            [], [], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
         ),
         (
-            "Google Normal DNS Metric Shard (Not Tunneling)",
+            "Normal Long DNS Shard (<50 char label, below RFC 1035 limits)",
             make_packet("qsn9yb-dnsotls-ds.metric.gstatic.com", dst_ip="8.8.8.8", dst_port=53, protocol=ProtocolType.UDP, dns_qtype=1),
-            [],
-            [],
-            False,
+            [], [], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
         ),
         (
-            "Clean Unclassified App Partner CDN (No privacy taint)",
+            "Unclassified External Host + GPS Gets No CORRELATED Tag",
+            make_packet("api.unclassified-partner.io"),
+            ["examplebank.com"], ["GPS Location Data"], "com.examplebank.app", "ExampleBank",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, True,
+        ),
+    ]
+
+    # --- (b) REAL-APP REGRESSION CASES (Excluded from headline Precision/Recall) ---
+    regression_cases = [
+        (
+            "PostHog Analytics Endpoint (Bookkaru regression)",
+            make_packet("eu.i.posthog.com"),
+            ["bookkaru.com"], [], "com.bookkaru", "Bookkaru",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "PostHog + Sensitive Location (LeakBench regression -> HIGH)",
+            make_packet("eu.i.posthog.com"),
+            [], ["GPS Location Data"], "com.fyp.leakbench", "LeakBench",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.HIGH, True, False,
+        ),
+        (
+            "Firebase Logging Telemetry (Bookkaru regression)",
+            make_packet("firebaselogging-pa.googleapis.com"),
+            ["bookkaru.com"], [], "com.bookkaru", "Bookkaru",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "Mobile Ad SDK Liftoff (File Viewer regression)",
+            make_packet("ads.liftoff.io"),
+            [], [], "com.sharpened.androidfileviewer", "File Viewer",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "Google Static Fonts CDN (File Viewer regression)",
+            make_packet("fonts.gstatic.com"),
+            [], ["Device Files & Storage"], "com.sharpened.androidfileviewer", "File Viewer",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
+        ),
+        (
+            "Bookkaru First-Party Backend & Partner CDN",
             make_packet("ticketghar.pk"),
-            ["bookkaru.com"],
-            [],
-            False,
+            ["bookkaru.com"], [], "com.bookkaru", "Bookkaru",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, True,
         ),
     ]
 
     tp = fp = tn = fn = 0
-    print(f"{'Case':<52} | {'Expected':<8} | {'Predicted':<22} | {'Match'}")
-    print("-" * 102)
+    syn_failures = 0
+    print("=== (a) SYNTHETIC GROUND-TRUTH BENCHMARK (HEADLINE METRICS) ===")
+    print(f"{'Case':<58} | {'Expected':<26} | {'Predicted':<26} | {'Status'}")
+    print("-" * 124)
 
-    for name, pkt, fp_hints, static_srcs, expected_alert in cases:
-        res = matcher.evaluate_packet(pkt, first_party_domains=fp_hints, static_taint_sources=static_srcs)
-        predicted_alert = (
-            res.classification
-            in {
-                ThreatClassification.COMMERCIAL_TRACKER,
-                ThreatClassification.PLAINTEXT_PII,
-                ThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
-                ThreatClassification.MALWARE_C2,
-                ThreatClassification.RAW_IP_EXFILTRATION,
-            }
-            or res.is_verified_exfiltration
-            or res.threat_level in {ThreatLevel.MEDIUM, ThreatLevel.HIGH, ThreatLevel.CRITICAL}
+    for name, pkt, fp_hints, static_srcs, pkg, lbl, exp_alert, exp_cls, exp_lvl, exp_corr, exp_unv in synthetic_cases:
+        res = matcher.evaluate_packet(
+            pkt,
+            first_party_domains=fp_hints,
+            static_taint_sources=static_srcs,
+            package_name=pkg,
+            app_label=lbl,
         )
+        pred_alert = _is_alert(res.classification, res.threat_level)
+        # Note: files-only correlated tracker produces COMMERCIAL_TRACKER + LOW + correlated_risk=True
+        # Check exact class, severity, correlated_risk, owner_unverified assertions!
+        exact_ok = (
+            res.classification == exp_cls
+            and res.threat_level == exp_lvl
+            and res.correlated_risk == exp_corr
+            and res.is_owner_unverified == exp_unv
+        )
+        if not exact_ok:
+            syn_failures += 1
 
-        ok = predicted_alert == expected_alert
-        if expected_alert and predicted_alert:
+        if exp_alert and pred_alert:
             tp += 1
-        elif expected_alert and not predicted_alert:
+        elif exp_alert and not pred_alert:
             fn += 1
-        elif not expected_alert and predicted_alert:
+        elif not exp_alert and pred_alert:
             fp += 1
         else:
             tn += 1
 
-        exp_str = "ALERT" if expected_alert else "BENIGN"
-        pred_str = f"{res.classification.name[:16]} ({res.threat_level.name})"
-        print(f"{name:<52} | {exp_str:<8} | {pred_str:<22} | {'PASS' if ok else 'FAIL'}")
+        exp_str = f"{exp_cls.name[:14]}({exp_lvl.name})"
+        pred_str = f"{res.classification.name[:14]}({res.threat_level.name})"
+        print(f"{name:<58} | {exp_str:<26} | {pred_str:<26} | {'PASS' if exact_ok else 'FAIL'}")
+
+    # Coverage-limited Tier-2 synthetic check
+    with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as tf:
+        tmp_apk = tf.name
+    try:
+        with zipfile.ZipFile(tmp_apk, "w") as zf:
+            zf.writestr("assets/index.android.bundle", b"console.log(1);")
+            zf.writestr("lib/arm64-v8a/libhermes.so", b"\x7fELF")
+        cov = assess_static_coverage(
+            apk_path=tmp_apk,
+            engine="Fallback",
+            tier1_outcome="timeout 180s",
+            configured_timeout_seconds=180,
+            blind_spots=[{"flag": "reflection"}] * 30,
+        )
+    finally:
+        if os.path.exists(tmp_apk):
+            os.remove(tmp_apk)
+
+    cov_ok = (
+        cov["static_coverage"] == "limited"
+        and cov["tier1_outcome"] == "timeout 180s"
+        and cov["configured_timeout_seconds"] == 180
+        and "React Native / Hermes" in cov["static_coverage_reason"]
+    )
+    if not cov_ok:
+        syn_failures += 1
+    print(f"{'Coverage-Limited Tier-2 Case (RN/Hermes + timeout 180s)':<58} | {'limited (timeout 180s)':<26} | {cov['static_coverage']:<26} | {'PASS' if cov_ok else 'FAIL'}")
 
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
     fpr = fp / (fp + tn) if (fp + tn) else 0.0
 
-    print("\n=== GROUND-TRUTH BENCHMARK SUMMARY ===")
-    print(f"Total Cases : {len(cases)} (Positives: {tp + fn}, Benign Negatives: {tn + fp})")
-    print(f"Confusion   : TP={tp}, TN={tn}, FP={fp}, FN={fn}")
-    print(f"Precision   : {precision * 100:.1f}%")
-    print(f"Recall      : {recall * 100:.1f}%")
-    print(f"F1-Score    : {f1 * 100:.1f}%")
-    print(f"False Pos.  : {fpr * 100:.1f}%")
+    print("\n=== HEADLINE SYNTHETIC METRICS (Section a only; excludes regressions) ===")
+    print(f"Synthetic Flow Cases : {len(synthetic_cases)} + 1 static coverage check | Exact Severity Failures: {syn_failures}")
+    print(f"Confusion            : TP={tp}, TN={tn}, FP={fp}, FN={fn}")
+    print(f"Precision / Recall   : {precision * 100:.1f}% / {recall * 100:.1f}% | F1: {f1 * 100:.1f}% | FPR: {fpr * 100:.1f}%")
 
-    if fp > 0 or fn > 0:
+    print("\n=== (b) REAL-APP REGRESSION CASES (Excluded from headline P/R) ===")
+    reg_failures = 0
+    for name, pkt, fp_hints, static_srcs, pkg, lbl, _, exp_cls, exp_lvl, exp_corr, exp_unv in regression_cases:
+        res = matcher.evaluate_packet(
+            pkt,
+            first_party_domains=fp_hints,
+            static_taint_sources=static_srcs,
+            package_name=pkg,
+            app_label=lbl,
+        )
+        exact_ok = (
+            res.classification == exp_cls
+            and res.threat_level == exp_lvl
+            and res.correlated_risk == exp_corr
+            and res.is_owner_unverified == exp_unv
+        )
+        if not exact_ok:
+            reg_failures += 1
+        print(f"{name:<58} | {exp_cls.name[:14]}({exp_lvl.name}) | {res.classification.name[:14]}({res.threat_level.name}) | {'PASS' if exact_ok else 'FAIL'}")
+
+    print(f"Regression Checks    : {len(regression_cases) - reg_failures}/{len(regression_cases)} PASS")
+
+    if syn_failures > 0 or reg_failures > 0 or fp > 0 or fn > 0:
         sys.exit(1)
 
 

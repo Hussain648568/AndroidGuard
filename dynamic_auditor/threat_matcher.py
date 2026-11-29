@@ -40,7 +40,8 @@ class ThreatMatchResult:
     entity: Optional[str] = None
     reason: str = ""
     correlated_static_source: Optional[str] = None
-    is_verified_exfiltration: bool = False
+    correlated_risk: bool = False
+    is_owner_unverified: bool = False
     details: Dict[str, str] = field(default_factory=dict)
 
 
@@ -199,27 +200,80 @@ class ThreatMatcher:
                 return candidate
         return None
 
+    _GENERIC_TOKENS = frozenset({
+        "com", "org", "net", "io", "co", "pk", "ru", "uk", "de",
+        "app", "android", "mobile", "client", "free", "pro", "lite",
+        "beta", "main", "ui", "sdk", "official", "new", "the",
+        "for", "and", "inc", "ltd", "llc", "dev", "studio", "apps", "tech",
+    })
+
+    @classmethod
+    def _extract_app_identity_tokens(cls, package_name: Optional[str], app_label: Optional[str]) -> Set[str]:
+        import re
+        tokens: Set[str] = set()
+        for raw in (package_name, app_label):
+            if not raw:
+                continue
+            for tok in re.split(r"[^a-z0-9]+", raw.lower()):
+                if len(tok) >= 3 and tok not in cls._GENERIC_TOKENS:
+                    tokens.add(tok)
+        return tokens
+
+    @staticmethod
+    def _extract_registrable_label(matched_key: str) -> str:
+        parts = matched_key.lower().split(".")
+        if len(parts) <= 2:
+            return parts[0] if parts else ""
+        if len(parts) == 3 and len(parts[1]) <= 3 and len(parts[2]) == 2:
+            return parts[0]
+        return parts[-2]
+
+    @staticmethod
+    def _classify_source_sensitivity(sources: List[str]) -> ThreatLevel:
+        if not sources:
+            return ThreatLevel.MEDIUM
+        high_kw = (
+            "imei", "sim", "telephony", "getdeviceid", "getsubscriberid",
+            "gps", "location", "contact", "account", "email",
+            "advertising", "android id", "gaid", "wi-fi", "mac",
+            "camera", "microphone", "clipboard", "device hardware id",
+        )
+        med_kw = ("database", "cursor", "contentresolver", "sqlite", "user records")
+        has_med = False
+        for src in sources:
+            low = src.lower()
+            if any(k in low for k in high_kw):
+                return ThreatLevel.HIGH
+            if any(k in low for k in med_kw) or ("file" not in low and "storage" not in low):
+                has_med = True
+        return ThreatLevel.MEDIUM if has_med else ThreatLevel.LOW
+
     def _is_dns_tunneling(self, domain: str, packet: ParsedPacket) -> Optional[str]:
         """
-        Strict zero-FP check for DNS data exfiltration tunneling.
-        Triggers only on abnormally long encoded payloads in DNS queries (>50 char label or >100 char total QNAME).
+        DNS tunneling heuristic using chosen thresholds (label > 50 chars or total QNAME > 100 chars),
+        conservatively below the RFC 1035 limits (63-char label, 253-char hostname).
         """
         if packet.dns_qtype is None:
             return None
         labels = domain.split(".")
         max_label = max((len(l) for l in labels), default=0)
         if len(domain) > 100 or max_label > 50:
-            return f"Abnormally long DNS query ({len(domain)} chars, max label {max_label} chars) indicative of DNS tunneling."
+            return (
+                f"Abnormally long DNS query ({len(domain)} chars, max label {max_label} chars; "
+                f"chosen heuristic thresholds 100/50 below RFC 1035 limits 253/63) indicative of DNS tunneling."
+            )
         return None
 
     def evaluate_packet(
         self,
         packet: ParsedPacket,
         first_party_domains: Optional[List[str]] = None,
-        static_taint_sources: Optional[List[str]] = None
+        static_taint_sources: Optional[List[str]] = None,
+        package_name: Optional[str] = None,
+        app_label: Optional[str] = None,
     ) -> ThreatMatchResult:
         """
-        Evaluates a parsed packet and classifies its threat level and exfiltration risk.
+        Evaluates a parsed packet and classifies its threat level and correlated privacy risk.
         """
         domain = packet.domain.lower() if packet.domain else None
         first_party = [d.lower() for d in (first_party_domains or [])]
@@ -234,8 +288,8 @@ class ThreatMatcher:
                     domain=domain,
                     category="Malware C2",
                     entity="Abuse.ch / URLhaus",
-                    reason=f"Destination matches confirmed active malware Command & Control infrastructure.",
-                    is_verified_exfiltration=bool(static_sources),
+                    reason="Destination matches confirmed active malware Command & Control infrastructure.",
+                    correlated_risk=bool(static_sources),
                     correlated_static_source=static_sources[0] if static_sources else None
                 )
 
@@ -250,7 +304,7 @@ class ThreatMatcher:
                         category="Dynamic DNS / Tunneling",
                         entity="Free/Disposable Host",
                         reason=f"Destination utilizes dynamic DNS/tunneling service ({ddns}), characteristic of attacker exfiltration.",
-                        is_verified_exfiltration=bool(static_sources),
+                        correlated_risk=bool(static_sources),
                         correlated_static_source=static_sources[0] if static_sources else None
                     )
 
@@ -263,11 +317,11 @@ class ThreatMatcher:
                         category="Exfiltration Webhook Bin",
                         entity="Disposable Collector",
                         reason=f"Destination uses out-of-band request collector ({bin_domain}) commonly employed for data theft.",
-                        is_verified_exfiltration=bool(static_sources),
+                        correlated_risk=bool(static_sources),
                         correlated_static_source=static_sources[0] if static_sources else None
                     )
 
-        # 2b. Check Strict DNS Tunneling Heuristic
+        # 2b. Check DNS Tunneling Heuristic (chosen thresholds: label > 50 or domain > 100)
         if domain:
             tunnel_reason = self._is_dns_tunneling(domain, packet)
             if tunnel_reason:
@@ -278,7 +332,7 @@ class ThreatMatcher:
                     category="DNS Exfiltration / Tunneling",
                     entity="Protocol Anomaly",
                     reason=tunnel_reason,
-                    is_verified_exfiltration=bool(static_sources),
+                    correlated_risk=bool(static_sources),
                     correlated_static_source=static_sources[0] if static_sources else None
                 )
 
@@ -291,7 +345,7 @@ class ThreatMatcher:
                 category="Raw IP Socket",
                 entity=f"Port {packet.dst_port}",
                 reason=f"Application connects directly to raw IP address {packet.dst_ip}:{packet.dst_port} bypassing standard domain resolution.",
-                is_verified_exfiltration=bool(static_sources),
+                correlated_risk=bool(static_sources),
                 correlated_static_source=static_sources[0] if static_sources else None
             )
 
@@ -305,7 +359,7 @@ class ThreatMatcher:
                 category="Unencrypted PII Leak",
                 entity=packet.http_host or "Plaintext Server",
                 reason=f"Cleartext HTTP request exposes sensitive PII indicators ({pii_list_str}) vulnerable to MITM interception.",
-                is_verified_exfiltration=True,
+                correlated_risk=bool(static_sources),
                 correlated_static_source=static_sources[0] if static_sources else packet.detected_pii[0]
             )
 
@@ -320,7 +374,7 @@ class ThreatMatcher:
                         category="Application Backend (Inferred)",
                         entity="First-Party (Inferred)",
                         reason="Domain inferred as first-party backend via app package reverse-DNS.",
-                        is_verified_exfiltration=False
+                        correlated_risk=False
                     )
 
         # 5b. Benign Static Font / Image / System Asset CDNs
@@ -332,19 +386,24 @@ class ThreatMatcher:
                 category="Static Asset / Font CDN",
                 entity="Content Delivery",
                 reason="Fetches standard fonts, images, or app media assets.",
-                is_verified_exfiltration=False
+                correlated_risk=False
             )
 
         # 6. Check Commercial Tracker & Advertising Networks (Disconnect.me + EasyPrivacy)
         if domain:
             tracker_match = self._match_domain_suffix(domain, self.trackers)
             ep_match = self._match_set_suffix(domain, self.easyprivacy)
+            sensitivity = self._classify_source_sensitivity(static_sources)
+            has_static_taint = bool(static_sources)
+            source_summary = ", ".join(static_sources[:2])
+
             if tracker_match:
                 matched_domain, meta = tracker_match
                 category = meta.get("category", "Tracking")
                 entity = meta.get("entity", "Third Party")
+                has_kw = self._has_tracker_keyword(domain)
 
-                if category.lower() == "content" and not ep_match:
+                if category.lower() == "content" and not ep_match and not has_kw:
                     return ThreatMatchResult(
                         classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
                         threat_level=ThreatLevel.LOW,
@@ -352,29 +411,39 @@ class ThreatMatcher:
                         category="Content / Cloud Service",
                         entity=entity,
                         reason=f"Connects to {entity} cloud/content service.",
-                        is_verified_exfiltration=False
+                        correlated_risk=False
                     )
 
                 display_category = "Telemetry / Analytics" if category.lower() == "content" else category
-                is_verified = bool(static_sources)
-                single_feed_domain_only = (
+                app_tokens = self._extract_app_identity_tokens(package_name, app_label)
+                reg_label = self._extract_registrable_label(matched_domain)
+                is_possible_own_brand = (
                     self._is_root_domain_key(matched_domain)
                     and not ep_match
-                    and not self._has_tracker_keyword(domain)
+                    and not has_kw
+                    and bool(reg_label)
+                    and reg_label in app_tokens
                 )
-                effective_level = (
-                    ThreatLevel.MEDIUM
-                    if single_feed_domain_only or not is_verified
-                    else ThreatLevel.HIGH
+
+                if is_possible_own_brand:
+                    return ThreatMatchResult(
+                        classification=ThreatClassification.COMMERCIAL_TRACKER,
+                        threat_level=ThreatLevel.LOW if (has_static_taint and sensitivity == ThreatLevel.LOW) else ThreatLevel.MEDIUM,
+                        domain=domain,
+                        category=display_category,
+                        entity=entity,
+                        reason=f"Listed as {display_category} (domain-level), owner unverified.",
+                        correlated_risk=False,
+                        is_owner_unverified=True,
+                        correlated_static_source=None
+                    )
+
+                effective_level = ThreatLevel.MEDIUM if not has_static_taint else sensitivity
+                reason_text = (
+                    f"Correlated risk: App code accesses {source_summary} toward a network sink and contacted {entity} ({display_category})."
+                    if has_static_taint else
+                    f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
                 )
-                if single_feed_domain_only and is_verified:
-                    reason_text = f"Listed as {display_category} (domain-level), owner unverified. Correlated static access: {static_sources[0]}."
-                elif single_feed_domain_only:
-                    reason_text = f"Listed as {display_category} (domain-level), owner unverified."
-                elif is_verified:
-                    reason_text = f"Correlated risk: App code accesses {static_sources[0]} toward a network sink and contacted {entity} ({display_category})."
-                else:
-                    reason_text = f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
 
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
@@ -383,43 +452,32 @@ class ThreatMatcher:
                     category=display_category,
                     entity=entity,
                     reason=reason_text,
-                    is_verified_exfiltration=is_verified,
-                    correlated_static_source=static_sources[0] if is_verified else None
+                    correlated_risk=has_static_taint,
+                    correlated_static_source=source_summary if has_static_taint else None
                 )
 
             if ep_match:
-                is_verified = bool(static_sources)
-                reason_suffix = f" Correlated code access: {static_sources[0]}." if is_verified else ""
+                effective_level = ThreatLevel.MEDIUM if not has_static_taint else sensitivity
+                reason_suffix = f" Correlated code access: {source_summary}." if has_static_taint else ""
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
-                    threat_level=ThreatLevel.MEDIUM if not is_verified else ThreatLevel.HIGH,
+                    threat_level=effective_level,
                     domain=domain,
                     category="Privacy / Telemetry",
                     entity="EasyPrivacy Filter",
                     reason=f"Known tracking/telemetry domain via EasyPrivacy ({ep_match}).{reason_suffix}",
-                    is_verified_exfiltration=is_verified,
-                    correlated_static_source=static_sources[0] if is_verified else None
+                    correlated_risk=has_static_taint,
+                    correlated_static_source=source_summary if has_static_taint else None
                 )
 
-        # 7. Unclassified Third-Party Domain (Promote as correlated risk if static privacy taint exists)
-        if domain and static_sources:
-            return ThreatMatchResult(
-                classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
-                threat_level=ThreatLevel.MEDIUM,
-                domain=domain,
-                category="External Server + Privacy Path",
-                entity="Third Party",
-                reason=f"Correlated risk: App code accesses {static_sources[0]} and connects to an unclassified external server.",
-                is_verified_exfiltration=True,
-                correlated_static_source=static_sources[0]
-            )
-
+        # 7. Unclassified External Host (no CORRELATED RISK tag and owner unverified)
         return ThreatMatchResult(
             classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
             threat_level=ThreatLevel.LOW,
             domain=domain or packet.dst_ip,
-            category="Unclassified",
-            entity="Third Party",
-            reason="Unclassified external endpoint.",
-            is_verified_exfiltration=False
+            category="External server (owner unverified)",
+            entity="External server (owner unverified)",
+            reason="External server contacted by app; domain ownership unverified.",
+            correlated_risk=False,
+            is_owner_unverified=True
         )

@@ -16,8 +16,9 @@ data class DynamicPacketStats(
     val dnsQueries: Int = 0,
     val tlsConnections: Int = 0,
     val trackerCount: Int = 0,
+    val ownerUnverifiedCount: Int = 0,
     val criticalAlerts: Int = 0,
-    val verifiedExfiltrationCount: Int = 0
+    val correlatedRiskCount: Int = 0
 )
 
 /**
@@ -206,7 +207,7 @@ object DynamicAuditManager {
             DynamicThreatLevel.LOW -> 20
             DynamicThreatLevel.BENIGN -> 10
         }
-        val verifiedBonus = if (result.isVerifiedExfiltration) 100 else 0
+        val verifiedBonus = if (result.correlatedRisk) 100 else 0
         val tlsOrHttpBonus = if (result.packet.dstPort != 53 && result.packet.srcPort != 53) 5 else 0
         return base + verifiedBonus + tlsOrHttpBonus
     }
@@ -237,9 +238,10 @@ object DynamicAuditManager {
             totalPackets = snapshotList.size,
             dnsQueries = snapshotList.count { it.packet.protocol == DynamicProtocolType.UDP && (it.packet.dstPort == 53 || it.packet.srcPort == 53) },
             tlsConnections = snapshotList.count { it.packet.sni != null },
-            trackerCount = snapshotList.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER },
+            trackerCount = snapshotList.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER && !it.isOwnerUnverified },
+            ownerUnverifiedCount = snapshotList.count { it.isOwnerUnverified },
             criticalAlerts = snapshotList.count { it.threatLevel == DynamicThreatLevel.CRITICAL || it.threatLevel == DynamicThreatLevel.HIGH },
-            verifiedExfiltrationCount = snapshotList.count { it.isVerifiedExfiltration }
+            correlatedRiskCount = snapshotList.count { it.correlatedRisk }
         )
     }
 
@@ -255,7 +257,7 @@ object DynamicAuditManager {
 
         val distinctFlows = snapshotList
             .sortedWith(
-                compareByDescending<DynamicAuditResult> { it.isVerifiedExfiltration }
+                compareByDescending<DynamicAuditResult> { it.correlatedRisk }
                     .thenBy {
                         when (it.threatLevel) {
                             DynamicThreatLevel.CRITICAL -> 0
@@ -279,7 +281,8 @@ object DynamicAuditManager {
                     dstPort = ev.packet.dstPort,
                     bytesSent = bytes?.first ?: ev.bytesSent,
                     bytesReceived = bytes?.second ?: ev.bytesReceived,
-                    isVerifiedExfiltration = ev.isVerifiedExfiltration,
+                    correlatedRisk = ev.correlatedRisk,
+                    isOwnerUnverified = ev.isOwnerUnverified,
                     correlatedStaticSource = ev.correlatedStaticSource,
                     reason = ev.reason,
                     timestampMs = ev.packet.timestampMs
@@ -293,9 +296,10 @@ object DynamicAuditManager {
             timestampMs = System.currentTimeMillis(),
             totalPackets = distinctFlows.size,
             dnsTlsCount = currentStats.dnsQueries + currentStats.tlsConnections,
-            trackerCount = distinctFlows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name },
+            trackerCount = distinctFlows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name && !it.isOwnerUnverified },
+            ownerUnverifiedCount = distinctFlows.count { it.isOwnerUnverified },
             criticalAlertsCount = distinctFlows.count { it.threatLevel == DynamicThreatLevel.CRITICAL.name || it.threatLevel == DynamicThreatLevel.HIGH.name },
-            verifiedExfiltrationCount = distinctFlows.count { it.isVerifiedExfiltration },
+            correlatedRiskCount = distinctFlows.count { it.correlatedRisk },
             totalBytesSent = totalSent,
             totalBytesReceived = totalRecv,
             flows = distinctFlows

@@ -62,7 +62,7 @@ fun LiveNetworkMonitorScreen(
             "CRITICAL" -> events.filter {
                 it.threatLevel == DynamicThreatLevel.CRITICAL ||
                     it.threatLevel == DynamicThreatLevel.HIGH ||
-                    it.isVerifiedExfiltration
+                    it.correlatedRisk
             }
             "TRACKERS" -> events.filter { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER }
             else -> events
@@ -342,8 +342,10 @@ private fun DynamicEventCard(
         DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE -> "SUSPICIOUS SERVER"
         DynamicThreatClassification.RAW_IP_EXFILTRATION -> "DIRECT IP CONNECTION"
         DynamicThreatClassification.PLAINTEXT_PII -> "UNENCRYPTED LEAK"
-        DynamicThreatClassification.COMMERCIAL_TRACKER -> "AD / TRACKER"
-        DynamicThreatClassification.UNKNOWN_THIRD_PARTY -> "THIRD-PARTY SERVER"
+        DynamicThreatClassification.COMMERCIAL_TRACKER ->
+            if (event.isOwnerUnverified) "EXTERNAL SERVER (OWNER UNVERIFIED)" else "AD / TRACKER"
+        DynamicThreatClassification.UNKNOWN_THIRD_PARTY ->
+            if (event.isOwnerUnverified) "EXTERNAL SERVER (OWNER UNVERIFIED)" else "CONTENT / CLOUD SERVICE"
         DynamicThreatClassification.FIRST_PARTY -> "APP / SAFE SERVER"
     }
 
@@ -359,7 +361,7 @@ private fun DynamicEventCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
-            width = if (event.isVerifiedExfiltration || event.threatLevel == DynamicThreatLevel.CRITICAL) 1.5.dp else 1.dp,
+            width = if (event.correlatedRisk || event.threatLevel == DynamicThreatLevel.CRITICAL) 1.5.dp else 1.dp,
             color = accentColor.copy(alpha = 0.45f)
         ),
         colors = CardDefaults.cardColors(
@@ -397,7 +399,7 @@ private fun DynamicEventCard(
                         }
                     }
 
-                    if (event.isVerifiedExfiltration) {
+                    if (event.classification == DynamicThreatClassification.PLAINTEXT_PII || event.correlatedRisk) {
                         val isConfirmedCleartext = event.classification == DynamicThreatClassification.PLAINTEXT_PII
                         Spacer(modifier = Modifier.width(5.dp))
                         Surface(

@@ -1,0 +1,193 @@
+\chapter{Proposal Feedback and Iteration Plan}
+\label{chap:iteration_plan}
+
+\section{Proposal Feedback Summary}
+Following the formal BS Final Year Project Proposal Defense, the FYP Evaluation Committee issued its official evaluation via email on September 14, 2026. The committee formally approved the project under project code \textbf{F26-081-AndroidGuard}.
+
+The official decision and feedback recorded by the committee were as follows:
+\begin{itemize}
+    \item \textbf{Decision:} Approved.
+    \item \textbf{Committee Comments / Recommended Modifications:} \textit{``Improve presentation skills and time management. Good start so far. The idea is pretty good; in my opinion, they need to validate the proposed solution and look into other possible ways that the proposed solution can be implemented. Need to improve their scope.''}
+\end{itemize}
+
+The feedback highlighted four primary areas for refinement during subsequent development:
+\begin{enumerate}
+    \item \textbf{Presentation Delivery and Time Management:} Rehearsing defense presentations to adhere strictly to allocated time windows and communicating technical concepts with greater clarity.
+    \item \textbf{Empirical Solution Validation:} Establishing rigorous automated testing protocols and benchmarking the proposed data leakage detection pipeline against real-world applications.
+    \item \textbf{Exploring Alternative Implementation Pathways:} Investigating potential failure modes of academic static analysis tools and formulating alternative engineering approaches to ensure system stability.
+    \item \textbf{Scope Refinement and Bounding:} Clarifying the target operating system, bounding the application domain, defining the detection-only paradigm, and dividing development into structured iterations.
+\end{enumerate}
+
+\section{Proposal Action Register}
+Table~\ref{tab:proposal_action_register} details the formal Action Register, mapping each committee recommendation to the specific engineering action taken, its current implementation status, and verifiable evidence.
+
+\begin{table}[htbp]
+\centering
+\caption{Proposal Feedback Action Register}
+\label{tab:proposal_action_register}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|p{4cm}|p{5.5cm}|c|p{5cm}|}
+\hline
+\textbf{No.} & \textbf{Feedback / Required Change} & \textbf{Action Taken} & \textbf{Status} & \textbf{Evidence} \\
+\hline
+1 & Improve presentation skills and time management. & 
+Structured a concise 16:9 widescreen slide deck (\texttt{AndroidGuard\_Mid\_Defense\_Presentation.pptx}). Partitioned speaking roles equally between Musab and Hussain. Conducted timed rehearsal sessions and presented a formal dry-run to the project supervisor prior to the mid-defense. & 
+\textbf{Completed} & 
+Mid-defense slide deck prepared; supervisor review and dry-run completed on schedule. \\
+\hline
+2 & Validate the proposed solution. & 
+Designed and implemented an automated testing suite comprising 19 unit and integration tests using \texttt{pytest}. Integrated the test suite into an automated GitHub Actions CI/CD pipeline across Python 3.10, 3.11, and 3.12. Benchmarked against synthetic test APKs (\texttt{DirectLeak1.apk}) and real-world Play Store APKs. & 
+\textbf{Completed} & 
+19/19 passing automated tests (100\% green); successful GitHub Actions CI builds; verified JSON audit logs. \\
+\hline
+3 & Look into other possible ways that the proposed solution can be implemented. & 
+Identified that FlowDroid suffers from memory exhaustion on large applications. Designed an alternative static pathway: a custom lightweight Smali AST Fallback Analyzer using SuSi and Axplorer. For dynamic analysis, replaced obsolete root CA certificate injection with on-device local \texttt{VpnService} packet interception. & 
+\textbf{Completed} & 
+Dual-tier static architecture in \texttt{api/main.py} and \texttt{fallback\_analyzer/}; automated failover logic operational. \\
+\hline
+4 & Need to improve their scope. & 
+Formally bounded the scope to \textbf{benign applications available on the Google Play Store}. Defined the core mission strictly as \textbf{unauthorized data leakage detection} (verifying whether accessed data is declared in permissions and privacy policies), excluding runtime blocking. Structured development into four distinct, sequential iterations. & 
+\textbf{Completed} & 
+Formal scope definitions in Chapter~1 (Section~1.6); approved 4-iteration development roadmap. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Iteration Strategy}
+Given the complex computing challenges inherent in reverse engineering, static taint tracking, dynamic network monitoring, and natural language policy reasoning, AndroidGuard follows an \textbf{Agile, Iterative Engineering Strategy}. Rather than attempting a monolithic implementation, the development lifecycle is partitioned into four distinct, sequential iterations spanning FYP-I and FYP-II:
+
+\begin{enumerate}
+    \item \textbf{Iteration 1: Resilient Multi-Tier Static Analysis (Mid FYP-I --- Completed):} Establishes the static analysis baseline, integrating FlowDroid (Tier~1) with the custom Smali AST Fallback Analyzer (Tier~2), Axplorer permission mapping, client-side SHA-256 caching, and the native Android user interface.
+    \item \textbf{Iteration 2: On-Device Dynamic Network Auditing & Hybrid Correlation (Final FYP-I --- Completed):} Implements local Android \texttt{VpnService} per-app routing via \texttt{addAllowedApplication()}, DNS and TLS SNI metadata extraction with QUIC/IPv6 fallback to IPv4, plaintext HTTP PII inspection, 4-feed threat intelligence matching, static-to-dynamic correlation, and unified layman-readable PDF dossiers.
+    \item \textbf{Iteration 3: Automated Privacy Policy and Store Scraping (Mid FYP-II --- Planned):} Builds an automated web scraping pipeline to extract developer privacy policy text and Google Play Store Data Safety Sections (DSS), handling missing policy edge cases as direct evidence of privacy violations.
+    \item \textbf{Iteration 4: LLM Policy-to-Behavior Compliance Mapping (Final FYP-II --- Planned):} Deploys a Large Language Model prompt pipeline that maps observed static and runtime network flows against scraped Google Play DSS and legal policy disclosures to automatically identify undeclared collection practices.
+\end{enumerate}
+
+This iterative approach enables progressive de-risking: each iteration delivers a functional, testable subsystem that directly contributes to the final data leakage detection goal.
+
+\section{Iteration 1 Plan (Completed Milestone)}
+Iteration~1 focused on establishing the foundational static analysis and client-server architecture for the BS FYP-I Mid-Evaluation milestone.
+
+\subsection{Objectives and Scope of Iteration 1}
+The primary objective of Iteration~1 was to build a crash-resilient static analysis pipeline capable of inspecting Android APK binaries without terminating due to memory exhaustion, supported by a user-friendly mobile client and automated quality assurance.
+
+\subsection{Selected Features and Deliverables}
+\begin{itemize}
+    \item \textbf{Dual-Tier Static Analysis Engine:} Containerized FlowDroid within a 15\,GB JVM harness bounded by a 30-minute safety timeout (Tier~1), paired with a custom multi-threaded Smali AST Fallback Analyzer in Python (Tier~2) using the SuSi threat catalog \cite{rasthofer2014susi}.
+    \item \textbf{Axplorer Permission Cross-Referencing:} Ingestion of the scientific Axplorer dataset \cite{backes2016axplorer} to cross-reference discovered source APIs against \texttt{AndroidManifest.xml} declarations, eliminating dead code.
+    \item \textbf{FastAPI Orchestration Gateway:} Asynchronous REST API managing background worker queues, execution timeouts, failover logic, and on-disk JSON report storage.
+    \item \textbf{Two-Phase SHA-256 Pre-Check Caching:} Client-side cryptographic hash calculation enabling sub-second ($<0.5$\,s) audit retrieval for previously analyzed applications.
+    \item \textbf{Native Android Client Application:} Jetpack Compose mobile client allowing users to view installed applications, launch audits, view source-to-sink vulnerability traces, and export standalone PDF audit dossiers on-device.
+    \item \textbf{Automated CI/CD Quality Gate:} 19 automated unit and integration tests running on a GitHub Actions matrix across Python 3.10, 3.11, and 3.12.
+\end{itemize}
+
+\subsection{Verification and Current Status}
+All deliverables for Iteration~1 have been completed, integrated, and verified with 100\% pass rates.
+
+\section{Iteration 2 Plan and Delivery (Completed Milestone --- FYP-I Final Evaluation)}
+Iteration~2 constituted the second major delivery phase, successfully completed and verified for the BS FYP-I Final Evaluation.
+
+\subsection{Objectives and Delivered Capabilities of Iteration 2}
+The primary objective of Iteration~2 was to build on-device non-root dynamic network monitoring, integrate multi-source threat intelligence, correlate runtime traffic conservatively against static findings, and unify client reporting:
+\begin{itemize}
+    \item \textbf{Non-Root Local VPN Tunnel:} Implemented \texttt{AndroidGuardVpnService} using Android \texttt{VpnService} with per-app package isolation via \texttt{addAllowedApplication(packageName)} and protected socket relays.
+    \item \textbf{Metadata \& Cleartext Inspection (With QUIC/IPv6 Fallback):} Implemented \texttt{DynamicPacketParser} to extract IPv4 DNS QNAMEs, TLS \texttt{ClientHello} SNI hostnames, raw socket connections, and cleartext HTTP PII leaks (dropping \texttt{UDP:443} QUIC and routing/dropping IPv6 to maintain IPv4 TLS SNI observability without breaking certificate pinning).
+    \item \textbf{Multi-Feed Threat Catalog:} Ingested Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, DDNS tunneling suffixes, webhook bins, and mobile ad SDKs via \texttt{scripts/fetch\_threat\_datasets.py}.
+    \item \textbf{Two-Tier Correlation \& Unified PDF Reporting:} Built static privacy-to-network sink filtering, \textit{Confirmed Cleartext Leak} vs.\ \textit{Correlated Leak Risk} labeling, single-source endpoint deduplication, sequential static scan queuing/cancellation, and an on-device PDF preview dialog.
+\end{itemize}
+
+\section{Work Breakdown and Responsibilities}
+The project workload is distributed in an equitable, balanced 50--50 partnership between the two team members: \textbf{Musab Ahmad} and \textbf{Hussain Anees}. Table~\ref{tab:work_breakdown} details the division of responsibilities and module ownership across all subsystems.
+
+\begin{table}[htbp]
+\centering
+\caption{Work Breakdown and Module Ownership Matrix}
+\label{tab:work_breakdown}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|c|c|p{7.5cm}|}
+\hline
+\textbf{Subsystem / Module} & \textbf{Musab (\%)} & \textbf{Hussain (\%)} & \textbf{Primary Responsibilities and Deliverables} \\
+\hline
+\textbf{Mobile Client Application} & 85\% & 15\% & Jetpack Compose UI, ViewModel state machine, installed app discovery, on-device Canvas PDF exporter. \\
+\hline
+\textbf{Backend Gateway \& Caching} & 80\% & 20\% & FastAPI ASGI service, background worker queues, two-phase SHA-256 pre-check cache engine. \\
+\hline
+\textbf{Primary Static Engine (FlowDroid)} & 40\% & 60\% & Isolated JVM execution harness, 15\,GB heap configuration, XML-to-JSON findings parser. \\
+\hline
+\textbf{Fallback Engine Core} & 15\% & 85\% & Multi-threaded Apktool disassembly, parallel Smali AST streaming scanner, 3-tier proximity linker. \\
+\hline
+\textbf{Permission Mapping (Axplorer)} & 20\% & 80\% & Ingestion of Axplorer framework/SDK maps, manifest parser, dead-code elimination logic. \\
+\hline
+\textbf{Quality Assurance \& CI/CD} & 45\% & 55\% & Pytest automated unit and integration suites, GitHub Actions matrix workflow, test benchmarking. \\
+\hline
+\textbf{Documentation \& Thesis} & 50\% & 50\% & System specifications, research chapters, architecture diagrams, action registers. \\
+\hline
+\textbf{Cumulative Contribution} & \textbf{50\%} & \textbf{50\%} & \textbf{Equal, balanced partnership across the project lifecycle.} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Individual Responsibilities Summary}
+\begin{itemize}
+    \item \textbf{Musab Ahmad (Mobile Systems \& Architecture Lead):} Responsible for the native Android mobile client, user interface design using Jetpack Compose, Retrofit networking, client-side SHA-256 hashing, FastAPI gateway orchestration, and the on-device Canvas PDF reporting engine.
+    \item \textbf{Hussain Anees (Static Analysis \& Reverse Engineering Lead):} Responsible for the FlowDroid JVM execution harness, design and implementation of the custom Python Fallback Analyzer, Smali instruction streaming scanner, SuSi threat catalog integration, Axplorer permission mapping, and automated pytest test suites.
+\end{itemize}
+
+\section{Progress Against Plan}
+Table~\ref{tab:progress_against_plan} compares the planned deliverables for Iteration~1 against the actual progress achieved by the mid-evaluation milestone.
+
+\begin{table}[htbp]
+\centering
+\caption{Planned vs. Actual Deliverables for Iteration 1}
+\label{tab:progress_against_plan}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|c|l|}
+\hline
+\textbf{Planned Deliverable} & \textbf{Target Milestone} & \textbf{Status} & \textbf{Actual Achievement and Remarks} \\
+\hline
+FlowDroid Static Taint Harness & Mid FYP-I & 100\% & Integrated with 15\,GB heap and 30-minute safety timeout ceiling. \\
+\hline
+Smali AST Fallback Analyzer & Mid FYP-I & 100\% & Fully implemented in Python with linear $\mathcal{O}(N)$ memory streaming. \\
+\hline
+Axplorer Permission Mapping & Mid FYP-I & 100\% & Cross-references SuSi sources against \texttt{AndroidManifest.xml}. \\
+\hline
+FastAPI Orchestration Gateway & Mid FYP-I & 100\% & Asynchronous background workers and failover handler operational. \\
+\hline
+SHA-256 Pre-Check Caching & Mid FYP-I & 100\% & Delivers repeat analysis findings in under 0.5 seconds on client. \\
+\hline
+Native Android Mobile Client & Mid FYP-I & 100\% & Jetpack Compose UI, live progress indicators, and analysis history. \\
+\hline
+On-Device PDF Report Exporter & Mid FYP-I & 100\% & Native Android Canvas PDF generator with zero cloud dependencies. \\
+\hline
+Automated CI/CD Test Suite & Mid FYP-I & 100\% & 19/19 tests passing across Python 3.10, 3.11, and 3.12 runners. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+All planned deliverables for Iteration~1 have been completed on schedule, providing a solid foundation for dynamic network analysis in Iteration~2.
+
+\section{Delays, Deviations and Recovery Plan}
+During the execution of Iteration~1, the engineering team encountered three technical deviations from the initial project plan. Each deviation was transparently addressed and resolved through concrete recovery actions:
+
+\begin{enumerate}
+    \item \textbf{Deviation 1: FlowDroid Memory Exhaustion on Large Applications:}
+    \begin{itemize}
+        \item \textit{Issue:} During initial testing on complex real-world applications (such as YouTube and large multi-DEX applications), FlowDroid suffered from combinatorial callgraph explosion, exhausting 15\,GB of JVM heap memory and crashing with out-of-memory errors or hanging indefinitely.
+        \item \textit{Recovery Action:} Rather than abandoning static analysis or accepting crashes, the team engineered the Tier-2 Smali AST Fallback Analyzer. The fallback engine streams disassembled bytecode line-by-line using multiprocessing regular expressions, guaranteeing linear $\mathcal{O}(N)$ memory complexity and providing a zero-crash operational baseline.
+    \end{itemize}
+
+    \item \textbf{Deviation 2: Removal of Speculative Risk Scores and Letter Grades:}
+    \begin{itemize}
+        \item \textit{Issue:} Early prototypes attempted to calculate speculative risk scores (0.0 to 10.0) and assign letter grades (A+ to F). Feedback from evaluation standards indicated that heuristic risk grades lack formal scientific backing and can mislead users.
+        \item \textit{Recovery Action:} Speculative grading was completely eliminated from the reporting pipeline. The system was re-architected to present strictly factual, verifiable data: verified leak counts, source/sink method signatures, and manifest permission confirmations.
+    \end{itemize}
+
+    \item \textbf{Deviation 3: Mobile Network Binary Upload Latency:}
+    \begin{itemize}
+        \item \textit{Issue:} Uploading 50\,MB--100\,MB APK binaries over mobile cellular connections introduced substantial latency, drained battery power, and consumed mobile data quotas.
+        \item \textit{Recovery Action:} Designed and implemented the two-phase client-side SHA-256 pre-check caching protocol. The mobile client computes the cryptographic hash locally and queries \texttt{GET /api/v1/cache/check/\{sha256\}}. If the application was previously analyzed, the binary upload is completely aborted, and results load instantly ($<0.5$\,s).
+    \end{itemize}
+\end{enumerate}

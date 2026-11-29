@@ -1,0 +1,34 @@
+\chapter{Additional Design Diagrams}
+\label{app:diagrams}
+
+This appendix provides extended and supplementary architectural, behavioral, and process diagrams supporting the design of the \textbf{AndroidGuard} platform.
+
+\section{System Architecture Overview}
+Figure~\ref{fig:app_system_architecture} displays the comprehensive multi-tier architecture diagram, outlining the interaction between the Android mobile client, the FastAPI orchestration gateway, the dual-tier static taint analysis engine, the on-disk SHA-256 cache, and the on-device PDF generation subsystem.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{ThesisFigs/system_architecture.png}
+    \caption{Complete AndroidGuard System Architecture Diagram}
+    \label{fig:app_system_architecture}
+\end{figure}
+
+\section{Static Analysis and Failover Sequence Flow}
+Figure~\ref{fig:app_sequence_diagram} details the full sequence interaction flow across all actors and subsystems during static analysis, highlighting the sub-second cache hit fast path, the 30-minute FlowDroid safety watchdog ceiling, the automated failover to the Smali AST Fallback Analyzer, and the Axplorer permission mapping stage.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{ThesisFigs/sequence_diagram_analysis.png}
+    \caption{Detailed Sequence Diagram for Static Taint Analysis and Engine Failover}
+    \label{fig:app_sequence_diagram}
+\end{figure}
+
+\section{Analysis Pipeline Execution Flow}
+Figure~\ref{fig:app_activity_diagram} illustrates the end-to-end algorithmic decision flow implemented within the dual-tier analysis engine, modeling cache checking, FlowDroid execution, out-of-memory failover branching, bytecode streaming, Axplorer dead-code pruning, structural proximity linking, and report generation.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{ThesisFigs/activity_diagram_pipeline.png}
+    \caption{Detailed Activity Diagram for the Static Analysis Pipeline and Permission Validation}
+    \label{fig:app_activity_diagram}
+\end{figure}

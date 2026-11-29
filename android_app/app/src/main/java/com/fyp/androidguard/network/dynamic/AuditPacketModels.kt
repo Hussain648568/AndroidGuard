@@ -56,7 +56,9 @@ data class DynamicAuditResult(
     val entity: String? = null,
     val reason: String = "",
     val correlatedStaticSource: String? = null,
-    val isVerifiedExfiltration: Boolean = false,
+    @SerializedName(value = "correlatedRisk", alternate = ["isVerifiedExfiltration"])
+    val correlatedRisk: Boolean = false,
+    val isOwnerUnverified: Boolean = false,
     val bytesSent: Long = 0L,
     val bytesReceived: Long = 0L,
     val id: String = java.util.UUID.randomUUID().toString()
@@ -88,7 +90,9 @@ data class DynamicFlowSummary(
     val dstPort: Int,
     val bytesSent: Long,
     val bytesReceived: Long,
-    val isVerifiedExfiltration: Boolean,
+    @SerializedName(value = "correlatedRisk", alternate = ["isVerifiedExfiltration"])
+    val correlatedRisk: Boolean,
+    val isOwnerUnverified: Boolean = false,
     val correlatedStaticSource: String?,
     val reason: String,
     val timestampMs: Long
@@ -101,8 +105,10 @@ data class DynamicAuditSessionSummary(
     val totalPackets: Int,
     val dnsTlsCount: Int,
     val trackerCount: Int,
+    val ownerUnverifiedCount: Int = 0,
     val criticalAlertsCount: Int,
-    val verifiedExfiltrationCount: Int,
+    @SerializedName(value = "correlatedRiskCount", alternate = ["verifiedExfiltrationCount"])
+    val correlatedRiskCount: Int,
     val totalBytesSent: Long,
     val totalBytesReceived: Long,
     val flows: List<DynamicFlowSummary>

@@ -43,3 +43,14 @@ emulator_*.png
 architecture_*.png
 generate_mid_defense_pptx.py
 
+# LaTeX build intermediates
+F26-081-AndroidGuard-Latex/*.aux
+F26-081-AndroidGuard-Latex/*.log
+F26-081-AndroidGuard-Latex/*.out
+F26-081-AndroidGuard-Latex/*.toc
+F26-081-AndroidGuard-Latex/*.lof
+F26-081-AndroidGuard-Latex/*.lot
+F26-081-AndroidGuard-Latex/*.bbl
+F26-081-AndroidGuard-Latex/*.blg
+F26-081-AndroidGuard-Latex/*.synctex.gz
+

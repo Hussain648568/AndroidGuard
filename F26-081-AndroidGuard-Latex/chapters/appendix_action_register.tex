@@ -1,0 +1,32 @@
+\chapter{Panel Action Register (Form 10)}
+\label{app:action_register}
+
+This appendix documents the official carried \textbf{Form 10 --- Panel Action Register} for project \textbf{F26-081-AndroidGuard}, tracking all required actions raised across Proposal and Mid-Evaluation reviews alongside concrete verification evidence.
+
+\section{Form 10 --- Carried Panel \& Supervisor Action Register}
+Table~\ref{tab:app_action_register} records the formal action register updated for the FYP-I Final Evaluation.
+
+\begin{table}[htbp]
+\centering
+\caption{Form 10 --- Panel Action Register (Proposal \& Mid-Evaluation Follow-Through)}
+\label{tab:app_action_register}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|l|p{4.2cm}|l|c|c|p{4.5cm}|}
+\hline
+\textbf{Action ID} & \textbf{Raised At} & \textbf{Required Action / Criticism} & \textbf{Owner(s)} & \textbf{Due By} & \textbf{Status} & \textbf{Evidence Link / Note} \\
+\hline
+\textbf{A1} & Proposal Defense & Improve presentation pacing, clarity, and balanced delivery. & Musab \& Hussain & Mid FYP-I & \textbf{Done} & \texttt{AndroidGuard\_Mid\_Defense\_Presentation.pptx}; equal speaking split \& timed dry-run. \\
+\hline
+\textbf{A2} & Proposal Defense & Empirically validate the proposed solution with benchmarks and real apps. & Musab \& Hussain & Final FYP-I & \textbf{Done} & 49 domain tests (41 \texttt{pytest} + 8 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split benchmark (\texttt{evaluate\_ground\_truth.py}, 100\% synthetic P/R), real tests on \textit{Bookkaru}, \textit{File Viewer}, \textit{DirectLeak1}. \\
+\hline
+\textbf{A3} & Proposal Defense & Explore alternative implementation pathways for static OOM and non-root capture. & Musab \& Hussain & Mid / Final FYP-I & \textbf{Done} & Tier-2 Smali AST Fallback Analyzer (\texttt{fallback\_analyzer/}); non-root local \texttt{VpnService} with \texttt{addAllowedApplication()}. \\
+\hline
+\textbf{A4} & Proposal Defense & Bound system scope clearly and partition lifecycle into clean iterations. & Musab \& Hussain & Mid FYP-I & \textbf{Done} & Bounded strictly to benign Google Play Store apps (detection-only); 4-iteration roadmap executed through Iter~2. \\
+\hline
+\textbf{A5} & Mid FYP-I Review & Replace speculative risk scores/heuristics with objective verifiable reporting. & Musab \& Hussain & Final FYP-I & \textbf{Done} & Speculative DGA entropy/upload-ratio/letter grades removed; split \textit{Confirmed Cleartext Leak} vs.\ \textit{Correlated Leak Risk}; 1:1 endpoint counts. \\
+\hline
+\textbf{A6} & Mid / Pre-Final Review & Handle QUIC/IPv6 bypasses and false alerts on internal sinks/font CDNs. & Musab \& Hussain & Final FYP-I & \textbf{Done} & Dropped \texttt{UDP:443} QUIC \& routed IPv6 (\texttt{::/0}) to IPv4 fallback; added \texttt{isNetworkSink()} \& benign CDN separation (\textit{File Viewer} FP=0). \\
+\hline
+\end{tabular}%
+}
+\end{table}

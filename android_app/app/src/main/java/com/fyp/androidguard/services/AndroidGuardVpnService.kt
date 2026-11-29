@@ -204,7 +204,9 @@ class AndroidGuardVpnService : VpnService() {
             val result = threatMatcher.evaluatePacket(
                 packet = parsed,
                 firstPartyDomains = DynamicAuditManager.getFirstPartyHints(),
-                staticTaintSources = DynamicAuditManager.getStaticSourcesForPackage(currentTargetPackage)
+                staticTaintSources = DynamicAuditManager.getStaticSourcesForPackage(currentTargetPackage),
+                packageName = currentTargetPackage,
+                appLabel = DynamicAuditManager.targetAppName.value
             )
             DynamicAuditManager.recordEvent(result)
         }
@@ -532,7 +534,9 @@ class AndroidGuardVpnService : VpnService() {
                                 val result = threatMatcher.evaluatePacket(
                                     packet = parsed,
                                     firstPartyDomains = DynamicAuditManager.getFirstPartyHints(),
-                                    staticTaintSources = DynamicAuditManager.getStaticSourcesForPackage(currentTargetPackage)
+                                    staticTaintSources = DynamicAuditManager.getStaticSourcesForPackage(currentTargetPackage),
+                                    packageName = currentTargetPackage,
+                                    appLabel = DynamicAuditManager.targetAppName.value
                                 )
                                 DynamicAuditManager.recordEvent(result)
                             }

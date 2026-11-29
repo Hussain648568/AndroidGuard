@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from api.coverage import assess_static_coverage, classify_tier1_failure
 
 app = FastAPI(title="AndroidGuard Analysis API")
 
@@ -198,6 +199,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
             ]
 
             print(f"[*] Starting FlowDroid precision analysis for job {run_id}...")
+            tier1_outcome = "unknown"
             try:
                 process = _run_cancellable_subprocess(run_id, flowdroid_cmd, timeout=flowdroid_timeout)
                 if run_id in cancelled_jobs:
@@ -207,6 +209,13 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     print(f"[+] FlowDroid completed successfully for job {run_id}!")
                     report_data = parse_flowdroid_xml(out_xml, apk_path)
                     report_data["sha256"] = sha256
+                    report_data.update(assess_static_coverage(
+                        apk_path=apk_path,
+                        engine="FlowDroid",
+                        tier1_outcome="success",
+                        configured_timeout_seconds=flowdroid_timeout,
+                        blind_spots=report_data.get("blind_spots", []),
+                    ))
 
                     with open(out_json, "w", encoding="utf-8") as f:
                         json.dump(report_data, f, indent=2)
@@ -222,15 +231,23 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     }
                     return
                 else:
+                    tier1_outcome = classify_tier1_failure(
+                        process.returncode,
+                        stderr=process.stderr or "",
+                        stdout=process.stdout or "",
+                        empty_xml=(process.returncode == 0),
+                    )
                     err_reason = f"code {process.returncode}" if process.returncode != 0 else "empty/missing XML output"
-                    print(f"[-] FlowDroid failed for job {run_id} ({err_reason}).")
+                    print(f"[-] FlowDroid failed for job {run_id} ({err_reason}; outcome={tier1_outcome}).")
                     if process.stderr:
                         print(f"    FlowDroid stderr: {process.stderr[:300]}")
-                    analysis_jobs[run_id]["stage"] = f"FlowDroid failed ({err_reason}). Switching to Fallback Analyzer..."
+                    analysis_jobs[run_id]["stage"] = f"FlowDroid failed ({tier1_outcome}). Switching to Fallback Analyzer..."
             except subprocess.TimeoutExpired:
+                tier1_outcome = f"timeout {flowdroid_timeout}s"
                 print(f"[-] FlowDroid timed out ({flowdroid_timeout}s) for job {run_id}.")
                 analysis_jobs[run_id]["stage"] = "FlowDroid timed out. Switching to Fallback Analyzer..."
             except Exception as e:
+                tier1_outcome = f"crash ({e})"
                 print(f"[-] FlowDroid exception for job {run_id}: {e}")
                 analysis_jobs[run_id]["stage"] = f"FlowDroid error ({e}). Switching to Fallback Analyzer..."
 
@@ -238,7 +255,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                 return
 
             # 2. Secondary Engine: Fallback Analyzer (Only runs if FlowDroid failed above)
-            analysis_jobs[run_id]["stage"] = "Running Fallback Analyzer (Multi-threaded Smali AST Engine)..."
+            analysis_jobs[run_id]["stage"] = "Running Fallback Analyzer (DEX/AXML Engine)..."
             print(f"[*] Engaging Fallback Analyzer for job {run_id}...")
             fallback_cmd = [
                 "python", "-m", "fallback_analyzer.cli",
@@ -261,6 +278,13 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                         report_data["engine"] = "Fallback"
                         report_data["sha256"] = sha256
                         report_data["risk_assessment"] = compute_risk_assessment(leaks_count, findings)
+                        report_data.update(assess_static_coverage(
+                            apk_path=apk_path,
+                            engine="Fallback",
+                            tier1_outcome=tier1_outcome,
+                            configured_timeout_seconds=flowdroid_timeout,
+                            blind_spots=report_data.get("blind_spots", []),
+                        ))
 
                         with open(out_json, "w", encoding="utf-8") as f:
                             json.dump(report_data, f, indent=2)

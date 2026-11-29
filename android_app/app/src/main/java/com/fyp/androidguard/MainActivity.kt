@@ -1149,7 +1149,7 @@ fun AnalysisHistoryScreen(
                 }
                 itemsIndexed(dynamicHistory) { _, session ->
                     val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(session.timestampMs))
-                    val hasAlerts = session.criticalAlertsCount > 0 || session.verifiedExfiltrationCount > 0
+                    val hasAlerts = session.criticalAlertsCount > 0 || session.correlatedRiskCount > 0
                     val hasStatic = history.any { it.packageName == session.packageName }
 
                     Card(

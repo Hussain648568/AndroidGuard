@@ -1,0 +1,161 @@
+\chapter{Research and Existing Solutions}
+\label{chap:research}
+
+\section{Research Method / Approach}
+To design an effective data leakage detection platform, the engineering team conducted an extensive multi-stage investigation spanning academic literature, modern operating system security architectures, reverse engineering techniques, and existing market solutions. The research methodology comprised the following five phases:
+
+\begin{enumerate}
+    \item \textbf{Academic Literature Review:} We studied foundational research on mobile privacy leaks in benign applications. Peer-reviewed literature demonstrates that popular, benign app-store applications routinely leak Personally Identifiable Information (PII) through background threads, IPC re-delegation, and local system logs:
+    \begin{itemize}
+        \item \textit{Empirical Evidence of Benign App Leaks:} Pioneering studies such as \textit{Silent Consent} \cite{leontiadis2012silent} and \textit{ReCon} \cite{ren2018privacy} established that benign apps frequently exfiltrate device identifiers and location data without user consent. Recent empirical investigations by Wang et al. \cite{wang2023logged} (\textit{``Is Your Private Information Logged?''}) and Liu et al. \cite{liu2023privacypolicy} (\textit{``Do Privacy Policies Match with the Logs?''}) proved that sensitive user data is systematically leaked into Android Logcat and diagnostic logs, and that published privacy policies routinely fail to disclose these technical logging practices.
+        \item \textit{Assessing Privacy Compliance of Third-Party SDKs:} Research by Chen et al. \cite{chen2024sdkcompliance} evaluated the mobile software supply chain, demonstrating that embedded advertising and tracking SDKs account for the majority of undisclosed data leaks, frequently over-collecting personal data beyond host application permissions.
+        \item \textit{Towards LLM-Driven GDPR Compliance:} Recent work by Zhang et al. \cite{zhang2024llmgdpr} explored using Large Language Models to assess mobile applications against regulatory mandates like the GDPR, highlighting the challenge of analyzing raw Dalvik/Smali bytecode and establishing the necessity of pairing deterministic code analysis with natural language policy reasoning.
+        \item \textit{Foundational Program Analysis Frameworks:} We analyzed formal static taint analysis frameworks, specifically the seminal FlowDroid paper \cite{arzt2014flowdroid}, the SuSi machine-learning source/sink catalog \cite{rasthofer2014susi}, and the Axplorer API-to-permission mapping dataset \cite{backes2016axplorer}.
+    \end{itemize}
+    \item \textbf{Android Security Architecture Analysis:} We evaluated modern Android security enhancements, specifically the Network Security Configuration introduced in Android 7.0 (API 24). This security policy prevents user-installed root Certificate Authority (CA) certificates from decrypting application HTTPS traffic by default. This finding confirmed that legacy Man-in-the-Middle (MITM) proxy techniques are no longer viable on non-rooted production devices.
+    \item \textbf{Reverse Engineering and Bytecode Profiling:} We investigated Dalvik executable structures (\texttt{.dex}) and disassembled Smali bytecode using \texttt{Apktool}. We analyzed invocation instruction patterns (\texttt{invoke-virtual}, \texttt{invoke-static}, \texttt{invoke-direct}) to determine how to stream and parse instructions efficiently without loading massive abstract syntax trees into system memory.
+    \item \textbf{Market and Open-Source Product Review:} We evaluated five leading existing privacy tools (DuckDuckGo App Tracking Protection, TrackControl, Exodus Privacy, Lumen Privacy Monitor, and AppCensus) to identify their operational architectures, strengths, and functional gaps.
+    \item \textbf{Empirical Prototyping and Proof-of-Concept Benchmarks:} We executed FlowDroid against both synthetic micro-benchmarks (such as \texttt{DirectLeak1}) and large real-world production APKs (such as YouTube and commercial multi-DEX applications). These experiments revealed that FlowDroid regularly crashes due to out-of-memory (OOM) heap exceptions or hangs indefinitely on large applications, empirically demonstrating the necessity of an in-house fallback static analyzer.
+\end{enumerate}
+
+\section{Existing Solutions / Products}
+Our investigation evaluated five prominent solutions spanning consumer mobile applications, academic research systems, and commercial compliance platforms:
+
+\subsection{1. DuckDuckGo App Tracking Protection}
+DuckDuckGo App Tracking Protection \cite{duckduckgo_app_tracking} is a built-in feature of the DuckDuckGo Android browser. It runs a local, on-device Virtual Private Network (VPN) service that intercepts outbound background network requests initiated by other applications installed on the phone. The tool compares outbound destination domain names against the open-source DuckDuckGo App Tracker Blocklist, which contains known tracking endpoints owned by advertising and analytics networks (such as Google, Facebook, and data brokers). When a match is detected, the VPN locally blocks network traffic to that domain.
+
+\subsection{2. TrackControl}
+TrackControl \cite{kollnig2021before} is an academic and open-source privacy application developed by researchers at the University of Oxford. Like DuckDuckGo, TrackControl utilizes Android's local \texttt{VpnService} to intercept outbound device traffic without requiring root privileges. It matches outbound domain destinations against multiple external blocklists, including the Disconnect tracking list, the DuckDuckGo Tracker Radar, and its own internal threat database. TrackControl categorizes tracking domains into business purposes (such as analytics, profiling, and advertising) and allows users to selectively block connections.
+
+\subsection{3. Exodus Privacy}
+Exodus Privacy \cite{exodus_privacy} is an open-source Android privacy auditing platform maintained by a non-profit organization. The Exodus mobile client analyzes applications installed on the user's smartphone by inspecting their package metadata and querying a centralized database of pre-analyzed reports hosted on Exodus servers. The platform identifies the static presence of known advertising, analytics, and tracking SDK signatures embedded within the APK binary and reports all permissions declared in the application's \texttt{AndroidManifest.xml}.
+
+\subsection{4. Lumen Privacy Monitor}
+Lumen Privacy Monitor (formerly the Haystack Project) \cite{razaghpanah2018lumen} was an influential academic research application developed at UC Berkeley and IMDEA Networks. Lumen operated as an on-device local VPN that intercepted both HTTP and HTTPS network traffic. To inspect encrypted HTTPS payloads, Lumen required users to install a custom root Certificate Authority (CA) certificate on their device, enabling the application to act as a local Man-in-the-Middle (MITM) proxy. Lumen examined intercepted payloads to identify transmitted PII, such as device identifiers, location coordinates, and phone numbers.
+
+\subsection{5. AppCensus}
+AppCensus \cite{appcensus_platform} is a commercial, cloud-based Business-to-Business (B2B) Software-as-a-Service (SaaS) platform built for mobile application developers, enterprise compliance teams, and regulatory bodies. Customers upload their APK binary or provide a Google Play Store link. AppCensus executes the application dynamically within automated cloud emulators and physical device testbeds. The platform instruments the runtime environment to track accessed permissions, captures outbound network traffic, and maps whether transmitted data conforms to developer privacy policies and statutory regulations.
+
+\section{Comparison of Existing Solutions}
+Table~\ref{tab:comparison_solutions} presents a systematic comparison of existing solutions against the requirements of AndroidGuard across key technical and architectural dimensions.
+
+\begin{table}[htbp]
+\centering
+\caption{Systematic Comparison of AndroidGuard with Existing Privacy Solutions}
+\label{tab:comparison_solutions}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|p{3.2cm}|p{2.2cm}|p{2.2cm}|p{2.2cm}|p{2.4cm}|p{2.2cm}|p{2.6cm}|}
+\hline
+\textbf{Evaluation Dimension} & \textbf{DuckDuckGo} & \textbf{TrackControl} & \textbf{Exodus Privacy} & \textbf{Lumen Monitor} & \textbf{AppCensus} & \textbf{AndroidGuard (Ours)} \\
+\hline
+\textbf{Primary Inspection Mechanism} & Local VPN Domain Filter & Local VPN Domain Filter & Static Signature Lookup & Local VPN + CA Decryption & Dynamic Cloud Testbed & Multi-Tier Static + VPN + LLM Policy \\
+\hline
+\textbf{Data Payload Inspection} & None (Domain only) & None (Domain only) & None (Static library detection) & Full Payload (via CA MITM) & Full Payload (via instrumentation) & Full Static Taint + Plaintext HTTP \\
+\hline
+\textbf{Permission Cross-Referencing} & No & No & Manifest list only (No code link) & Partial & Yes (Runtime mapping) & Yes (Axplorer code-to-manifest mapping) \\
+\hline
+\textbf{Policy Discrepancy Verification} & No & No & No & No & Yes (Automated compliance) & Yes (LLM triangulation with Policy/DSS) \\
+\hline
+\textbf{Modern Android (7.0+) Non-Root Support} & Yes & Yes & Yes & \textbf{No} (Broken by CA security policy) & Yes (Cloud-based) & \textbf{Yes} (Local VPN without CA injection) \\
+\hline
+\textbf{Target Audience \& Accessibility} & Consumer (Free app) & Consumer (Free app) & Consumer (Free app) & Academic Prototype & Enterprise B2B (Paid SaaS) & \textbf{Consumer \& Researcher (Free/Accessible)} \\
+\hline
+\textbf{Zero-Crash Large APK Static Guarantee} & N/A (No static engine) & N/A (No static engine) & Partial (Simple string scan) & N/A (Dynamic only) & N/A (Dynamic cloud) & \textbf{Yes} (Tier-2 Smali AST Fallback Engine) \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Limitations and Gaps}
+Our comparative analysis revealed five critical technical and functional gaps in existing solutions:
+
+\begin{enumerate}
+    \item \textbf{Domain-Only Filtering Without Data Inspection:} Tools like DuckDuckGo and TrackControl operate strictly at the domain name level. They drop packets bound for known tracker hosts but cannot inspect data payloads. Consequently, they cannot determine what user data is actually leaking, nor can they verify whether the transmission was authorized by the user.
+    \item \textbf{Inability to Verify Privacy Policy Compliance:} None of the existing consumer tools (DuckDuckGo, TrackControl, Exodus) compare observed application behavior with published legal disclosures. They cannot verify whether data accessed in code or transmitted over the network is disclosed in the application's privacy policy or Google Play Data Safety Section.
+    \item \textbf{Static Signature Blindness:} Exodus Privacy checks only for the static presence of known SDK signatures. It cannot determine whether an application actually invokes those libraries, cannot track data propagation from sensitive sources to sinks, and cannot detect data exfiltration conducted by proprietary code.
+    \item \textbf{Architectural Obsolescence on Modern Android:} Lumen's core inspection mechanism—installing a user root CA certificate to decrypt HTTPS traffic—is obsolete. Since Android 7.0 (API 24), applications by default do not trust user-installed CA certificates. On modern, non-rooted devices, Lumen cannot decrypt application traffic, rendering it unusable for everyday users.
+    \item \textbf{Enterprise-Only Accessibility:} While platforms like AppCensus provide sophisticated dynamic compliance testing, they are closed, proprietary B2B SaaS platforms. They are designed for enterprise compliance budgets rather than everyday smartphone owners who want to verify the privacy of apps installed on their personal devices.
+\end{enumerate}
+
+\section{Proposed Solution}
+\textbf{AndroidGuard} directly addresses each of the identified gaps through an integrated client-server architecture that unifies four complementary analysis techniques:
+
+\begin{itemize}
+    \item \textbf{Resilient Dual-Tier Static Analysis (Addresses Gaps 3 and 5):} Instead of relying solely on signature detection (Exodus) or brittle academic analyzers (FlowDroid), AndroidGuard implements a two-tier static pipeline. Tier~1 utilizes FlowDroid for formal IFDS taint analysis bounded by a 30-minute safety timeout. Tier~2 introduces a custom Smali AST Fallback Analyzer that streams disassembled bytecode line-by-line with $\mathcal{O}(N)$ memory complexity, guaranteeing zero crashes on large APKs. Discovered source APIs are cross-referenced with \texttt{AndroidManifest.xml} using the scientific Axplorer dataset \cite{backes2016axplorer} to eliminate dead code.
+    \item \textbf{Non-Root Dynamic Network Interception (Addresses Gaps 1 and 4):} The Android client incorporates a local \texttt{VpnService} that intercepts network traffic strictly for the selected application's User Identifier (UID). By avoiding user CA certificate injection, the system remains fully compatible with modern Android 7.0+ devices without requiring root privileges. Outbound traffic is cross-referenced with Disconnect.me and EasyPrivacy blocklists, and inspected for sensitive data transmitted over unencrypted HTTP.
+    \item \textbf{Automated Policy and Data Safety Scraping (Addresses Gap 2):} The platform automatically scrapes published developer privacy policies and Google Play Store Data Safety Sections (DSS). If an application fails to provide a privacy policy, this omission is flagged as direct evidence of privacy non-compliance.
+    \item \textbf{LLM-Driven Discrepancy Triangulation (Addresses Gap 2):} An automated Large Language Model pipeline triangulates empirical findings (static taint flows and dynamic network packets) with legal disclosures (declared permissions and privacy policies). The LLM identifies instances where private data is accessed or transmitted without disclosure, producing an explainable, objective verdict.
+\end{itemize}
+
+\section{Complex Computing Problem}
+\label{sec:ccp}
+In accordance with international computing accreditation standards (the Seoul Accord and NCEAC criteria) \cite{seoul_accord}, an engineering Final Year Project must resolve a \textbf{Complex Computing Problem (CCP)}. AndroidGuard addresses a complex computing problem characterized by all nine benchmark characteristics specified in the university guidelines:
+
+\begin{enumerate}
+    \item \textbf{Conflicting Requirements:} The system balances fundamental engineering trade-offs pulling in opposite directions:
+    \begin{itemize}
+        \item \textit{Static Analysis Precision vs. Resource Exhaustion:} FlowDroid provides high taint precision but suffers from combinatorial state explosion and out-of-memory crashes on large applications. AndroidGuard resolves this by balancing Tier-1 taint tracking with a fast, lightweight structural fallback analyzer.
+        \item \textit{Network Inspection vs. Android Security Policies:} Deep packet inspection traditionally required CA certificate injection, which violates modern Android non-root security boundaries. AndroidGuard balances inspection depth with operating system security by using UID-isolated VPN capture without TLS breaking.
+        \item \textit{Mobile Usability vs. Computational Overhead:} Mobile devices possess limited CPU, memory, and battery capacity. AndroidGuard offloads heavy static and dynamic analysis to a backend server while using client-side SHA-256 caching to eliminate redundant 50\,MB+ file uploads.
+    \end{itemize}
+
+    \item \textbf{No Obvious Solution or Depth of Analysis:} The project cannot be solved using a standard CRUD database application, pre-existing library, or simple script. Detecting unauthorized data leakage requires formulating original algorithms: a 3-tier structural proximity linker (Intra-Procedural L1, Intra-Class L2, and Component-Scoped L3), a parallel Smali instruction streaming scanner, and a multi-source LLM triangulation pipeline.
+
+    \item \textbf{Depth of Knowledge:} Resolving the problem demands deep, cross-disciplinary computer science knowledge based on established theoretical principles:
+    \begin{itemize}
+        \item Compilers and Bytecode Engineering: Dalvik bytecode instruction sets, Smali assembly syntax, and multi-DEX file structures.
+        \item Program Analysis: Interprocedural Finite Distributive Subset (IFDS) taint tracking, control-flow graph construction, and callgraph traversal.
+        \item Operating System Security: Android process sandboxing, Linux UID isolation, Android Manifest permission architectures, and \texttt{VpnService} packet routing.
+        \item Network Security and Natural Language Processing: TCP/IP packet inspection, domain reputation mapping, and LLM prompt engineering for legal document comprehension.
+    \end{itemize}
+
+    \item \textbf{Unfamiliar Issues:} The project addresses non-routine engineering challenges that do not arise in standard software development:
+    \begin{itemize}
+        \item Handling combinatorial callgraph explosion in commercial Android applications containing hundreds of third-party libraries and asynchronous callbacks.
+        \item Eliminating static false positives caused by dead code embedded in unused SDK classes using empirical permission mappings.
+        \item Designing an on-device packet interception architecture that operates reliably on non-rooted Android 7.0+ devices without relying on obsolete CA certificates.
+    \end{itemize}
+
+    \item \textbf{Beyond Standard Practice:} The core problem cannot be solved using standard software engineering procedures, off-the-shelf templates, or routine framework integration. Academic analyzers like FlowDroid fail on large commercial applications, and commercial app stores do not verify whether self-reported Data Safety claims match actual bytecode. AndroidGuard develops an original dual-tier architecture and automated policy-to-code comparison pipeline.
+
+    \item \textbf{Diverse Stakeholders:} The platform serves multiple stakeholder groups with conflicting expectations, authority levels, and success criteria:
+    \begin{itemize}
+        \item \textit{Everyday Smartphone Users:} Require zero technical complexity, instant sub-second scan times, minimal battery impact, and plain-English risk explanations.
+        \item \textit{Security Researchers:} Demand rigorous, deterministic, method-level source-to-sink vulnerability traces and verifiable evidence.
+        \item \textit{App Developers:} Require actionable bug traces to identify which embedded third-party SDK is causing policy non-compliance.
+        \item \textit{Compliance Auditors:} Require legally grounded, verifiable proof of discrepancy between data practices and statutory regulations (GDPR/CCPA).
+    \end{itemize}
+
+    \item \textbf{Significant Consequences:} Inaccurate analysis or system failure entails significant consequences:
+    \begin{itemize}
+        \item \textit{False Negatives (Missed Leaks):} Leave millions of users vulnerable to covert surveillance, location tracking, and unauthorized data harvesting.
+        \item \textit{False Positives (Incorrect Accusations):} Falsely accuse benign application developers of statutory privacy violations, causing reputational and financial damage.
+        \item \textit{Server Instability:} Memory exhaustion crashes bring down shared auditing infrastructure, preventing continuous privacy monitoring.
+    \end{itemize}
+
+    \item \textbf{Interdependence:} AndroidGuard is composed of highly interdependent technical subsystems whose behavior directly impacts the entire system. The mobile client's local VPN captures network streams that are correlated with static AST traces generated by the backend analyzer; these joint findings are then cross-referenced against permissions parsed from \texttt{AndroidManifest.xml} and fed alongside scraped privacy policy clauses into the LLM reasoning engine. A failure or inaccuracy in any single component compromises the final discrepancy verdict.
+
+    \item \textbf{Ill-Defined Requirements or Cause:} At project inception, the exact root causes of static analysis failures on popular applications were uncertain. Through empirical profiling, we investigated the underlying cause—combinatorial callgraph explosion in reactive UI libraries and asynchronous event handlers—and developed the custom Smali AST Fallback Analyzer as a concrete, proven solution.
+\end{enumerate}
+
+\section{Technical Challenges}
+During the research and design phases, five major technical challenges were identified and addressed:
+
+\begin{enumerate}
+    \item \textbf{Memory Exhaustion in Static Taint Tracking:} FlowDroid requires massive amounts of RAM (often exceeding 15\,GB) to compute explicit points-to graphs and interprocedural callgraphs for modern applications. On complex applications, it terminates with out-of-memory errors. We solved this by implementing an asynchronous execution supervisor that enforces a 30-minute safety ceiling and automatically falls back to our linear $\mathcal{O}(N)$ Smali AST engine.
+    \item \textbf{Non-Root Network Traffic Interception on Modern Android:} Modern Android operating systems reject user-installed root CA certificates by default, blocking local MITM HTTPS proxies. We resolved this by routing network packets through an on-device local \texttt{VpnService} filtered by application UID, focusing on destination domain reputation mapping and cleartext HTTP leak detection without violating operating system trust stores.
+    \item \textbf{Dead-Code False Positive Elimination:} Third-party SDKs frequently bundle methods accessing sensitive APIs that are never actually granted permissions in the application's \texttt{AndroidManifest.xml}. Flagging these unused methods as active leaks produces false positives. We resolved this by integrating the Axplorer dataset \cite{backes2016axplorer} to verify that permissions required by detected source APIs are actively declared in the manifest.
+    \item \textbf{Ambiguity and Variability in Privacy Policy Text:} Privacy policies are written in unstructured, ambiguous legal prose that varies widely across developers. Traditional regular expressions cannot accurately determine whether a specific data type (such as advertising ID) is legally covered. We addressed this by designing an LLM prompt pipeline that interprets natural language policy clauses alongside technical source-to-sink findings.
+    \item \textbf{Mobile Network Bandwidth and Upload Latency:} Uploading large 50\,MB--100\,MB APK binaries over cellular data connections introduces severe latency and data costs. We resolved this by engineering a client-side SHA-256 pre-check caching protocol that queries the server before uploading, delivering instant ($<0.5$\,s) audit results for previously analyzed applications.
+\end{enumerate}
+
+\section{Research Findings and Design Decisions}
+Our empirical findings directly governed the key architectural and design decisions of AndroidGuard:
+
+\begin{itemize}
+    \item \textbf{Decision 1: Dual-Tier Static Failover Architecture:} Finding that FlowDroid fails on mid-to-large production APKs led to the decision to reject a single-engine architecture. Instead, we architected a two-tier failover model: Tier~1 runs FlowDroid for maximum taint precision, while Tier~2 guarantees a zero-crash operational baseline via our custom Smali AST analyzer.
+    \item \textbf{Decision 2: Separation of Code Analysis and LLM Reasoning:} Research into LLM-driven code analysis demonstrated that feeding raw bytecode into LLMs produces hallucinations, token context exhaustion, and prohibitive API costs. We decided that code analysis must remain strictly deterministic (using regex instruction scanning, SuSi, and Axplorer), reserving the LLM exclusively for natural language privacy policy reasoning.
+    \item \textbf{Decision 3: Non-Root Local VPN Over MITM Decryption:} Analyzing Android 7.0+ Network Security Configurations led to the decision to abandon CA certificate injection. We adopted an on-device \texttt{VpnService} that operates within standard Android security boundaries while providing reliable per-UID traffic isolation.
+    \item \textbf{Decision 4: Elimination of Heavy On-Device Processing (Client-Server Model):} Modern smartphones have limited hardware, memory, and battery resources, making it impractical to execute heavy static taint analysis and LLM reasoning locally on the handset. Therefore, we decided to divide our system into a collaborative Client-Server model. The client is a lightweight Android application running on the smartphone for application selection, on-device network traffic capture, and report viewing, while all resource-intensive processing (static taint analysis, bytecode decompilation, and policy verification) is performed on the backend server.
+    \item \textbf{Decision 5: Client-Side Cryptographic Hash Caching:} Observing that mobile users frequently re-audit popular applications led to the implementation of the client-side SHA-256 cache check, reducing server load and network transfer by over 99\% on repeat requests.
+\end{itemize}

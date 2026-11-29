@@ -1,0 +1,61 @@
+\chapter{Repository and Contribution Evidence}
+\label{app:repository}
+
+This appendix provides the formal repository audit trail, version control logs, and contribution records for project \textbf{F26-081-AndroidGuard}.
+
+\section{Repository Information}
+\begin{itemize}
+    \item \textbf{Project Title:} AndroidGuard: On-Device Data Leakage Detection for Benign Android Applications
+    \item \textbf{Repository URL:} \texttt{https://github.com/Hussain648568/AndroidGuard}
+    \item \textbf{Default Branch:} \texttt{main}
+    \item \textbf{Continuous Integration:} GitHub Actions (\texttt{.github/workflows/python-ci.yml})
+    \item \textbf{Active Contributors:} Musab Ahmad (\texttt{musabahmad023}) and Hussain Anees (\texttt{Hussain648568})
+\end{itemize}
+
+\section{Repository Architecture Overview}
+Figure~\ref{fig:app_repo_overview} captures the complete GitHub repository directory structure, showing the modular organization across the mobile client, FastAPI gateway, fallback analyzer, and CI/CD workflows.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{ThesisFigs/github_repo_main.png}
+    \caption{Complete GitHub Repository File and Folder Structure}
+    \label{fig:app_repo_overview}
+\end{figure}
+
+\section{Commit History Log}
+Figure~\ref{fig:app_commit_log} displays the chronological commit stream validating the phased implementation of Iteration 1 features by both team members.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{ThesisFigs/github_commit_history.png}
+    \caption{Chronological Git Commit Log from the Official GitHub Repository}
+    \label{fig:app_commit_log}
+\end{figure}
+
+\section{Module Ownership Matrix}
+Table~\ref{tab:app_module_ownership} details the primary code ownership and commit responsibility across all repository source directories.
+
+\begin{table}[htbp]
+\centering
+\caption{Repository Directory Structure and Primary Code Ownership}
+\label{tab:app_module_ownership}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|c|p{7cm}|}
+\hline
+\textbf{Directory / Path} & \textbf{Component Scope} & \textbf{Primary Author} & \textbf{Key Files and Responsibilities} \\
+\hline
+\texttt{android\_app/} & Mobile UI \& Logic & Musab Ahmad & \texttt{MainActivity.kt}, \texttt{AppListScreen.kt}, \texttt{CryptoUtils.kt}, \texttt{ReportExporter.kt}, Compose Material 3 theme. \\
+\hline
+\texttt{api/} & REST Gateway & Musab Ahmad & \texttt{main.py}, multipart APK ingestion, SHA-256 cache queries, status polling routes. \\
+\hline
+\texttt{fallback\_analyzer/} & Static Taint Fallback & Hussain Anees & \texttt{analyzer.py}, \texttt{scanner.py}, \texttt{linker.py}, \texttt{permission\_mapper.py}, \texttt{susi\_loader.py}. \\
+\hline
+\texttt{POC/} & Early Benchmarks & Hussain Anees & FlowDroid JVM wrapper, initial timeout test harness, benchmark validation. \\
+\hline
+\texttt{.github/workflows/} & CI/CD Pipelines & Joint (Musab/Hussain) & \texttt{python-ci.yml}, automated multi-version Python test runner matrix. \\
+\hline
+\texttt{runs/cache/} & Persistent Cache & System Store & SHA-256 indexed JSON analysis reports for sub-second retrieval. \\
+\hline
+\end{tabular}%
+}
+\end{table}

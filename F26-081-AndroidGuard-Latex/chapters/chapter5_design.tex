@@ -1,0 +1,205 @@
+\chapter{System Design}
+\label{chap:design}
+
+\section{System Architecture}
+\textbf{AndroidGuard} is architected as an automated, multi-tiered mobile application privacy auditing platform. The fundamental architectural challenge it resolves is balancing high-precision program analysis with operational stability and mobile usability. 
+
+Because modern smartphones have limited memory, CPU, and battery resources, running compute-intensive static taint analysis or Large Language Model (LLM) reasoning locally on the phone is impractical. Conversely, sending complete 50\,MB--100\,MB application binaries across cellular networks for every audit exhausts mobile bandwidth. To resolve this dilemma, AndroidGuard adopts a collaborative \textbf{Client-Server Architecture} divided into four decoupled horizontal subsystems:
+
+\begin{enumerate}
+    \item \textbf{Android Client Subsystem (Mobile Handset):} A lightweight native application built with Kotlin and Jetpack Compose that manages application selection, computes cryptographic binary hashes locally for sub-second cache queries, captures outbound network traffic using an on-device local VPN service without root, and renders interactive vulnerability findings and PDF dossiers.
+    \item \textbf{Backend Gateway and Orchestration Subsystem (Server):} An asynchronous REST microservice implemented in Python with FastAPI and Uvicorn. It manages single-tenant background task queues, enforces execution safety timeouts, supervises failover transitions, and manages an on-disk SHA-256 JSON cache store.
+    \item \textbf{Dual-Tier Static Analysis Engine (Server):} A multi-tier pipeline that couples FlowDroid (Tier~1) for precise IFDS taint analysis with an in-house Smali AST Fallback Analyzer (Tier~2) for guaranteed zero-crash completion, cross-referenced with the scientific Axplorer dataset to eliminate dead-code false positives against \texttt{AndroidManifest.xml}.
+    \item \textbf{Unified Result and Policy Triangulation Subsystem (Server):} Persists verified findings into canonical JSON reports, scrapes developer privacy policies and Google Play Store Data Safety Sections (DSS), and utilizes an LLM reasoning engine to detect undisclosed data exfiltration.
+\end{enumerate}
+
+Figure~\ref{fig:system_architecture} illustrates the high-level system architecture and multi-tier analysis pipeline of the AndroidGuard platform.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{ThesisFigs/system_architecture.png}
+    \caption{AndroidGuard System Architecture and Multi-Tier Static Analysis Engine}
+    \label{fig:system_architecture}
+\end{figure}
+
+\section{Architectural Components}
+The platform is organized into five modular components across client and server:
+
+\subsection{1. Mobile Client Subsystem (\texttt{android\_app/})}
+The mobile application runs on physical Android devices or emulators (API 26+) and contains five internal modules:
+\begin{itemize}
+    \item \textbf{Catalog and Package Enumerator:} Uses Android's native \texttt{PackageManager} to discover non-system applications installed in user space, reading package names, version strings, application labels, and icons.
+    \item \textbf{Cryptographic Hash Streamer (\texttt{CryptoUtils.kt}):} Reads the application's base APK binary from \texttt{/data/app/} using a 64\,KB streaming buffer to compute its SHA-256 cryptographic digest without exhausting mobile RAM.
+    \item \textbf{Local VPN Sniffer (\texttt{AndroidGuardVpnService.kt}):} Creates an on-device TUN interface via \texttt{VpnService.Builder.addAllowedApplication()} to isolate outbound IPv4 traffic strictly per audited package, parses DNS/TLS SNI/HTTP PII via \texttt{DynamicPacketParser.kt}, drops QUIC (\texttt{UDP:443}) and blackholes IPv6 routes to preserve IPv4 SNI observability, and relays inspected traffic over protected sockets.
+    \item \textbf{Reactive State Manager (\texttt{MainViewModel.kt} \& \texttt{DynamicAuditManager.kt}):} Coordinates queued background static analyses, cancellation, pending scan resumption, and deduplicated single-source endpoint metrics (\texttt{uniqueEndpointsMap}) via Kotlin Coroutines and \texttt{StateFlow}.
+    \item \textbf{On-Device Canvas PDF & Preview Engine (\texttt{ReportExporter.kt}, \texttt{PdfPreviewDialog.kt}):} Programmatically renders separate Standalone Static and Unified Hybrid A4 PDF dossiers onto Android \texttt{PdfDocument} Canvas with in-app \texttt{PdfRenderer} viewing and cache cleanup controls.
+\end{itemize}
+
+\subsection{2. FastAPI Gateway and Orchestrator (\texttt{api/main.py})}
+The backend gateway exposes clean RESTful interfaces and orchestrates background execution:
+\begin{itemize}
+    \item \textbf{REST Router:} Exposes \texttt{POST /api/v1/analyze} for multipart APK uploads, \texttt{GET /api/v1/status/\{run\_id\}} for real-time progress polling, \texttt{GET /api/v1/report/\{run\_id\}} for report retrieval, and \texttt{GET /api/v1/cache/check/\{sha256\}} for instant pre-checks.
+    \item \textbf{Asynchronous Worker Pool:} Utilizes FastAPI \texttt{BackgroundTasks} to execute analysis jobs asynchronously, preventing blocking of the HTTP event loop.
+    \item \textbf{Failover Supervisor:} Wraps static analysis engines in isolated subprocesses, monitoring execution durations and process exit codes to trigger failover upon memory exhaustion or timeouts.
+\end{itemize}
+
+\subsection{3. Dual-Tier Static Analysis Engine}
+\begin{itemize}
+    \item \textbf{Tier 1 --- FlowDroid Execution Harness:} Executes formal static taint tracking via FlowDroid \cite{arzt2014flowdroid} within a 15\,GB heap JVM harness bounded by a 30-minute safety timeout ceiling. It ingests the SuSi source and sink catalog \cite{rasthofer2014susi} and generates structured XML taint paths.
+    \item \textbf{Tier 2 --- Smali AST Fallback Analyzer (\texttt{fallback\_analyzer/}):} A custom Python static analyzer designed to guarantee zero crashes on large applications. It disassembles APK binaries into Smali assembly using multi-threaded \texttt{Apktool}, streams instructions line-by-line using multiprocessing regular expressions, and links sources and sinks using a 3-tier structural proximity model.
+    \item \textbf{Axplorer Permission Validator (\texttt{permission\_mapper.py}):} Ingests scientific API-to-permission mappings from Axplorer \cite{backes2016axplorer} to cross-reference discovered source APIs against \texttt{AndroidManifest.xml}, eliminating dead code.
+\end{itemize}
+
+\subsection{4. Dynamic Traffic Analysis Subsystem (\texttt{ThreatIntelligenceMatcher.kt} \& \texttt{dynamic\_auditor/})}
+Ingests network telemetry extracted by the local VPN (\texttt{UDP/53} DNS, \texttt{TCP/443} SNI, cleartext HTTP, raw IP sockets), classifies endpoints offline against a 4-feed \texttt{threat\_intelligence.json} catalog (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhook bins, and mobile ad SDKs), and correlates runtime flows against filtered static privacy-to-network paths.
+
+\subsection{5. Policy Scraping and LLM Policy-to-Behavior Mapping Subsystem (FYP-II)}
+Scrapes developer privacy policy text and Google Play Store Data Safety Sections (DSS) using headless browser automation in Iteration~3, then deploys an LLM compliance mapping pipeline in Iteration~4 to compare observed static/runtime flows against declared legal disclosures.
+
+\section{Interfaces and Dependencies}
+\subsection{Client-Server REST API Interface}
+The mobile client and backend gateway communicate over structured JSON endpoints:
+\begin{itemize}
+    \item \texttt{GET /api/v1/cache/check/\{sha256\}}: Returns \texttt{\{cached: true, report: \{...\}\}} if previously analyzed, or \texttt{\{cached: false\}} on a cache miss.
+    \item \texttt{POST /api/v1/analyze}: Accepts multipart binary APK upload; returns HTTP 200 with \texttt{\{run\_id: UUID, status: "queued"\}}.
+    \item \texttt{GET /api/v1/status/\{run\_id\}}: Returns \texttt{\{status: "running", stage: "...", engine: "..."\}}.
+    \item \texttt{GET /api/v1/report/\{run\_id\}}: Delivers the complete, canonical findings JSON report once execution reaches \texttt{status: "success"}.
+\end{itemize}
+
+\subsection{External Libraries and Tool Dependencies}
+\begin{itemize}
+    \item \textbf{Mobile Client:} Kotlin 1.9, Jetpack Compose (BOM 2024.02), Retrofit 2.9, OkHttp 3, Coroutines 1.7.
+    \item \textbf{Backend Daemon:} Python 3.10+, FastAPI 0.110, Uvicorn 0.28, Pydantic, psutil.
+    \item \textbf{Static Analysis & Reverse Engineering:} \texttt{Apktool} v2.9.3, FlowDroid v2.15.1, OpenJDK 11/17/21+.
+    \item \textbf{Scientific Datasets:} SuSi Source/Sink Threat Catalog (\texttt{SourcesAndSinks.txt}), Axplorer Android Framework and SDK permission maps (\texttt{framework-map-25.txt}, \texttt{sdk-map-25.txt}).
+\end{itemize}
+
+\section{Architecture Decisions and Rationale}
+The architectural design of AndroidGuard is governed by five core decisions:
+
+\begin{enumerate}
+    \item \textbf{Decision 1: Dual-Tier Static Failover Architecture:} FlowDroid is mathematically precise but frequently crashes on large applications due to combinatorial callgraph explosion. A single-engine design would leave audits incomplete. We architected a dual-tier failover pipeline: Tier~1 attempts high-precision IFDS taint analysis, while Tier~2 guarantees a zero-crash operational baseline via our custom Smali AST analyzer.
+    \item \textbf{Decision 2: Collaborative Client-Server Partitioning:} Executing multi-gigabyte static decompilation and LLM reasoning directly on a smartphone drains battery life and exceeds mobile RAM limits. Partitioning the system into a lightweight mobile client and a high-performance backend server guarantees operational scalability.
+    \item \textbf{Decision 3: Two-Phase Client-Side SHA-256 Caching:} Uploading large 50\,MB+ APK binaries over cellular data introduces high network latency. By calculating the SHA-256 digest on the handset and querying the cache prior to upload, repeat audits are delivered in under 0.5 seconds, saving bandwidth.
+    \item \textbf{Decision 4: Non-Root Local VPN (DNS/SNI Inspection) Over Root CA Decryption:} Since Android 7.0 (API 24), applications reject user-installed root CA certificates and enforce certificate pinning by default. Decrypting HTTPS via MITM proxies breaks real-world Play Store apps on unrooted phones. We adopted a local \texttt{VpnService} with \texttt{addAllowedApplication()} package isolation and DNS/TLS SNI metadata extraction, preserving 100\% compatibility without tampering with target APKs.
+    \item \textbf{Decision 5: Deterministic Code Scanning vs. LLM Natural Language Reasoning:} Research demonstrated that feeding raw assembly or bytecode directly into LLMs results in severe hallucinations and token exhaustion. We decided that code analysis must remain strictly deterministic (using regex instruction scanning, SuSi, and Axplorer), reserving the LLM exclusively for natural language privacy policy reasoning.
+\end{enumerate}
+
+\section{Design Evolution (Including FYP-I Final Refinements)}
+Since the project proposal and mid-evaluation stages, the system architecture evolved through eight concrete design refinements:
+
+\begin{enumerate}
+    \item \textbf{Evolution 1 --- Creation of the Fallback Static Analyzer:} Initially, the proposal relied solely on FlowDroid for static analysis. Early benchmarking revealed that FlowDroid regularly crashed with Out-Of-Memory (OOM) errors on large applications (such as YouTube). To satisfy the zero-crash requirement, we engineered the Tier-2 Smali AST Fallback Analyzer.
+    \item \textbf{Evolution 2 --- Elimination of Speculative Risk Scores & Entropy Heuristics:} Speculative numerical scores (0.0--10.0), letter grades (A+--F), and ad-hoc DGA entropy/upload-ratio thresholds were removed after producing false alarms on benign CDNs (e.g., \textit{File Viewer}). Detection relies strictly on empirical threat catalogs and an explicit RFC-bounded DNS tunneling threshold ($>50$ chars/label or $>100$ chars total).
+    \item \textbf{Evolution 3 --- Client-Side Cache Pre-Checks & Resilient Multi-App Queue:} Evolved binary uploads into a two-phase SHA-256 pre-check protocol with sequential client-side job queuing, remote job cancellation, and persistent scan resume across app restarts.
+    \item \textbf{Evolution 4 --- Bounding the Scope to Benign Google Play Apps:} Formally bounded the target domain to benign applications published on the official Google Play Store.
+    \item \textbf{Evolution 5 --- Two-Tier Leak Labeling (\textit{Confirmed} vs.\ \textit{Correlated Risk}):} Replaced blanket ``Verified Exfiltration'' badges on HTTPS traffic with \textit{Confirmed Cleartext Leak} (actual PII observed in plaintext HTTP) versus \textit{Correlated Leak Risk} (static privacy-to-network code path + runtime tracker contact over encrypted TLS).
+    \item \textbf{Evolution 6 --- Network Sink Filtering & CDN Disambiguation:} Excluded non-network framework sinks (\texttt{Intent;->setAction}, \texttt{SharedPreferences}, \texttt{Log.d}, \texttt{BaseBundle}) from correlation and whitelisted static font/media CDNs (\texttt{fonts.gstatic.com}, benign Disconnect.me \texttt{Content} entries) unless explicitly flagged by EasyPrivacy telemetry rules.
+    \item \textbf{Evolution 7 --- QUIC and IPv6 Fallback Routing:} Added active \texttt{UDP:443} QUIC dropping and dummy IPv6 interface capture (\texttt{fd00:1::2/128}, \texttt{::/0}) so dual-stack Android apps fall back cleanly to IPv4 \texttt{TCP:443} TLS rather than bypassing SNI inspection.
+    \item \textbf{Evolution 8 --- Single-Source Metric Consistency & Separated Dossiers:} Consolidated live endpoints in \texttt{uniqueEndpointsMap} so summary counters match visible endpoint cards 1:1 without packet inflation, and separated Standalone Static PDFs from layman-friendly Unified PDFs.
+\end{enumerate}
+
+\section{Architectural Limitations, Blind Spots, and Threat Model Boundaries}
+To maintain scientific rigor during evaluation, AndroidGuard explicitly documents the following non-root and static boundaries:
+\begin{itemize}
+    \item \textbf{Encrypted Client Hello (ECH) and DNS-over-HTTPS (DoH):} Under non-root stock Android without TLS MITM interception, ECH encrypts the TLS SNI extension and DoH tunnels DNS inside HTTPS, reducing passive domain visibility for apps enforcing ECH/DoH.
+    \item \textbf{Hard UDP-Only QUIC Clients:} Applications that refuse TCP fallback when \texttt{UDP:443} is dropped cannot expose TLS SNI passively through non-root TUN inspection.
+    \item \textbf{Package-Level Static Sink Filter Granularity:} The network sink filter (\texttt{isNetworkSink}) correlates package-level privacy sources reaching generic HTTP/socket libraries (\texttt{OkHttp}, \texttt{HttpURLConnection}, \texttt{Retrofit}) rather than proving per-endpoint callstack provenance over HTTPS---hence the conservative \textit{Correlated Leak Risk} tier.
+    \item \textbf{Local Development Transport Mode:} Local LAN/USB testing uses configurable HTTP endpoints (\texttt{192.168.x.x:8080}) for rapid debugging; production deployment requires HTTPS termination behind a TLS reverse proxy (port~443).
+\end{itemize}
+
+\section{Domain Model}
+The core domain model of AndroidGuard consists of eight interconnected entities:
+
+\begin{itemize}
+    \item \textbf{Application:} Represents the mobile app under audit, defined by its Package Name, Version Code, Base APK Binary Path, and SHA-256 Digest.
+    \item \textbf{Permission:} Represents an Android operating system permission declared in \texttt{AndroidManifest.xml}, categorized by protection level (Normal, Dangerous, Signature).
+    \item \textbf{Source:} Represents a sensitive programmatic method invocation that accesses private user data (e.g., \texttt{getLastKnownLocation}, \texttt{getDeviceId}), categorized by SuSi threat classification.
+    \item \textbf{Sink:} Represents a programmatic method invocation that exfiltrates data out of the application boundary (e.g., \texttt{HttpURLConnection.getOutputStream}, \texttt{Log.d}, \texttt{SmsManager.sendTextMessage}).
+    \item \textbf{Finding (Taint Flow):} Represents a structural or taint association linking a Source to a Sink, characterized by Proximity Level (L1, L2, L3), Required Permissions, Permission Granted Status, and Confidence Score.
+    \item \textbf{Network Packet Stream:} Represents outbound IP telemetry captured by the local VPN, defined by Source UID, Destination IP, Destination Domain, Port, Protocol (HTTP/HTTPS), and Tracker Classification.
+    \item \textbf{Policy Disclosure:} Represents legal clauses extracted from developer privacy policies and Google Play Store Data Safety Sections, specifying data types collected, purposes declared, and third-party sharing disclosures.
+    \item \textbf{Audit Dossier:} The final synthesized report containing run metadata, analysis engine utilized, verified code leak traces, detected network tracker domains, and the LLM policy discrepancy verdict.
+\end{itemize}
+
+\section{Data Design}
+\subsection{On-Disk Cache Schema (\texttt{runs/cache/\{sha256\}.json})}
+Analysis findings are deterministically indexed and persisted using the target APK's SHA-256 cryptographic digest. The canonical JSON report structure is defined as follows:
+
+\begin{verbatim}
+{
+  "apk_path": "runs/uploads/4a1b...apk",
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "status": "success",
+  "engine": "Fallback",
+  "definitive_leaks_count": 8,
+  "findings": [
+    {
+      "source": {
+        "class": "Lcom/example/app/MainActivity;",
+        "method": "getLastLocation()Landroid/location/Location;",
+        "target_signature": "getLastLocation",
+        "category": "LOCATION_INFORMATION"
+      },
+      "sink": {
+        "class": "Lcom/example/app/MainActivity;",
+        "method": "sendData(Ljava/lang/String;)V",
+        "target_signature": "getOutputStream",
+        "category": "NETWORK_INFORMATION"
+      },
+      "link_level": "L1",
+      "permission_required": ["android.permission.ACCESS_FINE_LOCATION"],
+      "permission_granted": true,
+      "confidence": "HIGH"
+    }
+  ]
+}
+\end{verbatim}
+
+\subsection{Mobile Persistent Analysis History}
+The Android client maintains a persistent local catalog of previously audited applications using Android's private \texttt{SharedPreferences} and internal JSON serialization. Each history record stores the application package name, label, audit timestamp, SHA-256 digest, leak count, and local PDF dossier storage path.
+
+\section{Process / Behavior Design}
+The dynamic behavior of AndroidGuard is modeled using two complementary behavioral diagrams: a Sequence Diagram modeling subsystem interactions and an Activity Diagram modeling the internal pipeline decision logic.
+
+\subsection{Static Analysis and Failover Sequence Design}
+Figure~\ref{fig:sequence_diagram_analysis} depicts the Sequence Diagram for static analysis execution, showcasing the interaction between the User, Mobile Client, FastAPI Gateway, SHA-256 Cache, FlowDroid Engine, Fallback Analyzer, and Axplorer Mapper.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{ThesisFigs/sequence_diagram_analysis.png}
+    \caption{Sequence Diagram of the AndroidGuard Analysis and Failover Pipeline}
+    \label{fig:sequence_diagram_analysis}
+\end{figure}
+
+The sequence executes through the following steps:
+\begin{enumerate}
+    \item The user selects an installed application in the Android client.
+    \item The client computes the APK's SHA-256 digest and queries \texttt{GET /api/v1/cache/check/\{sha256\}}.
+    \item \textbf{Cache Hit Path:} If the hash exists in the cache, the server returns the verified report immediately ($<0.5$\,s), completely skipping binary upload.
+    \item \textbf{Cache Miss Path:} The client uploads the APK binary via \texttt{POST /api/v1/analyze}. The server enqueues a background worker and returns a unique \texttt{run\_id}.
+    \item The server launches Tier~1 FlowDroid with a 15\,GB heap and a 30-minute safety timeout ceiling.
+    \item \textbf{Failover Path:} If FlowDroid exhausts memory or times out, the watchdog intercepts the failure and engages the Tier-2 Fallback Analyzer.
+    \item The Fallback Analyzer decompiles bytecode via \texttt{Apktool}, scans instructions using SuSi regex patterns, cross-references Axplorer permissions against \texttt{AndroidManifest.xml} to eliminate dead code, and links sources and sinks across Levels 1--3.
+    \item The final report is persisted to the SHA-256 cache, the client polls status until completion, and the client renders findings and generates an on-device PDF report.
+\end{enumerate}
+
+\subsection{Pipeline Execution Activity Design}
+Figure~\ref{fig:activity_diagram_pipeline} presents the Activity Diagram modeling the algorithmic decision logic of the dual-tier static failover and permission validation pipeline.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{ThesisFigs/activity_diagram_pipeline.png}
+    \caption{Activity Diagram of the Multi-Tier Static Failover and Permission Verification Pipeline}
+    \label{fig:activity_diagram_pipeline}
+\end{figure}
+
+The decision flow proceeds as follows:
+\begin{enumerate}
+    \item \textbf{Cache Decision:} The pipeline checks whether the APK's SHA-256 hash exists in the server cache. On a hit, the report is returned immediately. On a miss, execution proceeds to binary upload.
+    \item \textbf{FlowDroid Execution Decision:} FlowDroid attempts taint tracking within a 30-minute ceiling. If it completes successfully, its XML output is parsed into canonical findings. If it encounters an out-of-memory error or times out, execution automatically branches to Tier~2.
+    \item \textbf{Fallback Bytecode Streaming:} The fallback engine decompiles the APK to Smali, parses declared manifest permissions, and streams bytecode instructions to match SuSi source and sink signatures.
+    \item \textbf{Axplorer Permission Decision:} For each detected source API, the engine checks whether the required permission is actively declared in \texttt{AndroidManifest.xml}. If missing, the API call is flagged as dead code and pruned from active findings.
+    \item \textbf{Structural Proximity Linking:} The remaining active sources and sinks are correlated across Level~1 (same method), Level~2 (same class), and Level~3 (component/inner class) boundaries, while Level~4 cross-component associations are pruned to prevent false positives.
+    \item \textbf{Result Persistence and Delivery:} Verified findings are saved to the SHA-256 cache and returned to the client for UI display and on-device PDF synthesis.
+\end{enumerate}

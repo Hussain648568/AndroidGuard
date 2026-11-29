@@ -59,3 +59,28 @@ def test_cancel_analysis_endpoint():
     assert data["status"] == "cancelled"
 
 
+def test_static_coverage_and_tier1_outcome(tmp_path):
+    import zipfile
+    from api.coverage import assess_static_coverage, classify_tier1_failure
+
+    assert classify_tier1_failure(1, stderr="java.lang.OutOfMemoryError: Java heap space") == "OOM"
+    assert classify_tier1_failure(0, empty_xml=True) == "crash (empty XML output)"
+
+    rn_apk = tmp_path / "rn_test.apk"
+    with zipfile.ZipFile(rn_apk, "w") as zf:
+        zf.writestr("assets/index.android.bundle", b"var x = 1;")
+        zf.writestr("lib/arm64-v8a/libhermes.so", b"\x7fELF")
+
+    cov = assess_static_coverage(
+        apk_path=str(rn_apk),
+        engine="Fallback",
+        tier1_outcome="timeout 180s",
+        configured_timeout_seconds=180,
+        blind_spots=[{"flag": "native_method"}] * 2 + [{"flag": "reflection"}] * 30,
+    )
+    assert cov["tier1_outcome"] == "timeout 180s"
+    assert cov["configured_timeout_seconds"] == 180
+    assert cov["static_coverage"] == "limited"
+    assert "React Native / Hermes" in cov["static_coverage_reason"]
+
+

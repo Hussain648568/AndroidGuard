@@ -1,0 +1,335 @@
+\chapter{Iteration 1: Design and Implementation}
+\label{chap:iteration1}
+
+\section{Iteration Objectives}
+The primary goal of \textbf{Iteration 1} was to establish the static program analysis foundation of \textbf{AndroidGuard} and build a functional, end-to-end prototype connecting a native Android mobile application with a dedicated backend analysis engine.
+
+During this initial development cycle, the engineering team pursued six concrete objectives:
+\begin{enumerate}
+    \item \textbf{Dual-Tier Static Analysis Engine:} Build a multi-tier static analysis engine that pairs FlowDroid (Tier~1) for precise IFDS taint analysis with a custom Smali AST Fallback Analyzer (Tier~2) to eliminate out-of-memory (OOM) crashes on large real-world applications.
+    \item \textbf{Axplorer Permission Mapping:} Integrate the scientific Axplorer dataset \cite{backes2016axplorer} to cross-reference detected source APIs against declared permissions in \texttt{AndroidManifest.xml}, eliminating dead-code false positives from unused third-party SDKs.
+    \item \textbf{Client-Side SHA-256 Caching Protocol:} Implement a two-phase audit protocol where the mobile handset computes the cryptographic hash of the target APK locally and queries the backend before uploading, providing sub-second ($<0.5$\,s) results on repeat audits and saving mobile network bandwidth.
+    \item \textbf{Native Android Mobile Client:} Build an intuitive, lightweight mobile application using Kotlin and Jetpack Compose for device application enumeration, audit dispatching, background progress tracking via an Android Foreground Service (FGS), and interactive vulnerability card visualization.
+    \item \textbf{On-Device Canvas PDF Exporter:} Develop a zero-dependency report generator inside the mobile client using Android's native \texttt{PdfDocument} Canvas API to synthesize formal, multi-page PDF audit dossiers locally without heavy third-party libraries.
+    \item \textbf{Automated Testing and Continuous Integration:} Create an automated test suite comprising 19 unit and integration tests covering the static engine, parser, linker, and REST endpoints, integrated into a GitHub Actions CI/CD pipeline across multiple Python runtimes.
+\end{enumerate}
+
+\section{Selected Use Cases / Features}
+Iteration 1 focused strictly on core static taint analysis and mobile auditing interactions, establishing the operational baseline before incorporating dynamic network capture (Iteration 2), policy scraping (Iteration 3), and LLM reasoning (Iteration 4).
+
+Table~\ref{tab:it1_selected_features} maps the features implemented in Iteration 1 to the formal use cases and functional requirements defined in Chapter~\ref{chap:requirements}.
+
+\begin{table}[htbp]
+\centering
+\caption{Selected Use Cases and Functional Requirements for Iteration 1}
+\label{tab:it1_selected_features}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|l|p{7.5cm}|}
+\hline
+\textbf{Use Case} & \textbf{Req. IDs} & \textbf{Target Subsystem} & \textbf{Scope in Iteration 1} \\
+\hline
+\textbf{UC-01} & FR-01 & Mobile Client & Enumerate user-installed non-system applications via Android \texttt{PackageManager}, displaying app names, package identifiers, and version strings. \\
+\hline
+\textbf{UC-02} & FR-02, FR-03 & Mobile \& Gateway & Compute on-device SHA-256 binary hash using a streaming 64\,KB buffer and execute instant pre-check cache queries before binary upload. \\
+\hline
+\textbf{UC-03} & FR-07, FR-08, FR-09, FR-10 & Gateway \& Static Engine & Accept multipart APK uploads, execute Tier-1 FlowDroid within a 30-minute ceiling, and automatically fail over to the Tier-2 Smali AST Fallback Analyzer upon OOM or timeout. \\
+\hline
+\textbf{UC-04} & FR-11 & Fallback Analyzer & Parse declared permissions from \texttt{AndroidManifest.xml} and cross-reference detected source APIs against Axplorer mapping rules to prune dead code. \\
+\hline
+\textbf{UC-08 (Partial)} & FR-05, FR-06 & Mobile Client & Display verified Source/Sink vulnerability cards on the handset and generate structured on-device PDF audit reports via native Canvas rendering. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Design}
+The design of Iteration 1 directly realizes the architectural models formulated in Chapter~\ref{chap:design}:
+
+\begin{itemize}
+    \item \textbf{Collaborative Client-Server Partitioning:} All heavy computational operations---APK disassembly via \texttt{Apktool}, FlowDroid graph solving, regex bytecode streaming, and permission cross-referencing---are isolated on the backend server. The Android client remains lightweight, focusing on UI rendering, local cryptographic hashing, and status polling.
+    \item \textbf{Dual-Tier Failover Architecture:} Static analysis operates under a strict two-tier hierarchy. Tier~1 attempts formal IFDS taint analysis using FlowDroid. If FlowDroid exceeds its 30-minute execution ceiling or crashes due to memory exhaustion, the watchdog supervisor intercepts the failure and engages the Tier-2 Fallback Analyzer.
+    \item \textbf{Smali AST Streaming Pipeline:} Instead of building a memory-heavy interprocedural Control Flow Graph (CFG) for Tier~2, the fallback analyzer uses a streaming architecture. It disassembles Dalvik bytecode into Smali assembly and processes instructions line-by-line using multiprocessing regular expressions, ensuring $\mathcal{O}(N)$ memory consumption regardless of application size.
+    \item \textbf{Permission-Aware Taint Correlation:} A 3-tier structural proximity linker connects detected SuSi sources and sinks within method boundaries (Level~1), class boundaries (Level~2), and inner class/component boundaries (Level~3). The Axplorer mapping engine validates whether the application holds active permissions for each source API; sources lacking declared permissions are pruned as unexecutable dead code.
+\end{itemize}
+
+\section{Implementation}
+Development proceeded across eight sequential implementation phases:
+
+\begin{enumerate}
+    \item \textbf{Phase 1 --- Mobile Client Foundation:} Built the native Android application using Kotlin 1.9 and Jetpack Compose. Implemented package enumeration using Android's native \texttt{PackageManager}, filtering out system packages to present the user with auditable third-party applications.
+    \item \textbf{Phase 2 --- FlowDroid Execution Harness:} Created a Python execution wrapper (\texttt{run\_flowdroid.py}) that invokes FlowDroid 2.15.1 within a 15\,GB heap JVM harness. Integrated a 30-minute timeout watchdog and an XML output parser to extract taint source-to-sink paths.
+    \item \textbf{Phase 3 --- Engineering the Smali AST Fallback Analyzer:} Benchmarking FlowDroid on complex production applications (such as YouTube) confirmed frequent out-of-memory crashes. To satisfy the university's zero-crash requirement, the team engineered the custom Smali AST Fallback Analyzer (\texttt{fallback\_analyzer/}) in Python, utilizing \texttt{Apktool} 2.9.3 for bytecode disassembly.
+    \item \textbf{Phase 4 --- SuSi Catalog and Axplorer Ingestion:} Developed loaders for the scientific SuSi source/sink catalog (\texttt{susi\_loader.py}) and the Axplorer Android framework and SDK permission datasets (\texttt{permission\_mapper.py}), indexing thousands of sensitive Android API signatures.
+    \item \textbf{Phase 5 --- Proximity Linker and Confidence Scorer:} Implemented the 3-tier structural linker (\texttt{linker.py}) and rule-based scorer (\texttt{scorer.py}) to associate sources with sinks across method, class, and component scopes while filtering out weak Level-4 cross-component associations.
+    \item \textbf{Phase 6 --- Backend Gateway and Asynchronous Orchestration:} Implemented the REST gateway using FastAPI and Uvicorn (\texttt{api/main.py}). Added asynchronous worker queues (\texttt{BackgroundTasks}), single-tenant execution locks, and an on-disk SHA-256 JSON cache store (\texttt{runs/cache/}).
+    \item \textbf{Phase 7 --- Two-Phase Caching and Mobile Foreground Service:} Added client-side streaming SHA-256 computation in Kotlin (\texttt{CryptoUtils.kt}). Created an Android Foreground Service (\texttt{AnalysisForegroundService.kt}) to supervise long-running audits and keep the client synchronized via polling.
+    \item \textbf{Phase 8 --- On-Device Canvas PDF Exporter and CI/CD Pipeline:} Implemented a zero-dependency PDF rendering engine (\texttt{ReportExporter.kt}) using Android's native Canvas. Formulated 19 automated unit and integration tests and established a GitHub Actions CI/CD workflow across Python 3.10, 3.11, and 3.12.
+\end{enumerate}
+
+\section{Completed Features / Module}
+Table~\ref{tab:it1_completed_modules} provides a comprehensive inventory of all features and modules completed during Iteration 1.
+
+\begin{table}[htbp]
+\centering
+\caption{Inventory of Completed Modules and Features in Iteration 1}
+\label{tab:it1_completed_modules}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|l|l|p{6.5cm}|c|}
+\hline
+\textbf{No.} & \textbf{Feature / Module} & \textbf{Subsystem} & \textbf{Implementation Details} & \textbf{Status} \\
+\hline
+1 & Application Enumerator & Mobile Client & Enumerates user-space apps via \texttt{PackageManager}; extracts labels, packages, icons, and version strings. & Completed \\
+\hline
+2 & Streaming Hash Calculator & Mobile Client & Computes APK SHA-256 digest in 64\,KB chunks using \texttt{MessageDigest} to prevent handset memory spikes. & Completed \\
+\hline
+3 & Instant Cache Pre-Check & Mobile \& API & Queries \texttt{GET /api/v1/cache/check/\{sha256\}}; loads instant report ($<0.5$\,s) on cache hits, skipping upload. & Completed \\
+\hline
+4 & Foreground Analysis Service & Mobile Client & Android Foreground Service (FGS) with ongoing notification keeping the audit active during backgrounding. & Completed \\
+\hline
+5 & Findings Viewer Screen & Mobile Client & Reactive Jetpack Compose UI rendering verified leak cards, required permissions, and confidence badges. & Completed \\
+\hline
+6 & On-Device PDF Dossier Exporter & Mobile Client & Zero-dependency canvas engine drawing multi-page A4 audit dossiers directly to Android \texttt{PdfDocument}. & Completed \\
+\hline
+7 & Asynchronous REST Gateway & Backend Daemon & FastAPI application exposing \texttt{/analyze}, \texttt{/status}, \texttt{/report}, and \texttt{/cache/check} endpoints. & Completed \\
+\hline
+8 & Tier-1 FlowDroid Harness & Static Engine & Wraps FlowDroid in a 15\,GB JVM harness bounded by a 30-minute safety timeout ceiling. & Completed \\
+\hline
+9 & Tier-2 Smali AST Fallback & Static Engine & Custom linear regex scanner disassembling bytecode via \texttt{Apktool} for guaranteed zero-crash completion. & Completed \\
+\hline
+10 & SuSi Catalog Normalizer & Static Engine & Parses and normalizes 12,000+ SuSi source and sink threat signatures into canonical method descriptors. & Completed \\
+\hline
+11 & Axplorer Permission Mapper & Static Engine & Maps framework and SDK calls to Android permissions, cross-checking \texttt{AndroidManifest.xml} to prune dead code. & Completed \\
+\hline
+12 & 3-Tier Proximity Linker & Static Engine & Correlates sources and sinks across Level~1 (method), Level~2 (class), and Level~3 (component) structural scopes. & Completed \\
+\hline
+13 & Automated Pytest Suite & Verification & 19 unit and integration tests passing in 2.87\,s across API, scanner, linker, manifest parser, and loaders. & Completed \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Technical Implementation Details}
+This section documents the primary source files, classes, methods, and configurations developed during Iteration 1.
+
+\subsection{Mobile Client Subsystem (\texttt{android\_app/})}
+The Android application is organized into modular packages:
+
+\begin{itemize}
+    \item \textbf{\texttt{MainActivity.kt} and Compose Screens:}
+    The presentation layer is implemented entirely in Jetpack Compose with Material~3 styling. \texttt{AppListScreen.kt} renders the list of installed applications with a search bar and status badges (\texttt{Cached (<0.5s)} or \texttt{Unchecked}). \texttt{FindingsScreen.kt} displays verified vulnerability cards detailing the source API, sink API, structural link level, required permissions, and granted status. \texttt{HistoryScreen.kt} provides access to previously generated audit reports.
+    
+    \item \textbf{\texttt{CryptoUtils.kt} --- Streaming SHA-256 Digest:}
+    To prevent out-of-memory errors on memory-constrained smartphones when reading 50\,MB--100\,MB APK files, \texttt{CryptoUtils.kt} reads the binary file located at \texttt{/data/app/...} using a 64\,KB buffer:
+    \begin{verbatim}
+    fun calculateApkSha256(apkFile: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65536)
+        apkFile.inputStream().use { stream ->
+            var bytesRead: Int
+            while (stream.read(buffer).also { bytesRead = it } != -1) {
+                digest.update(buffer, 0, bytesRead)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+    \end{verbatim}
+
+    \item \textbf{\texttt{MainViewModel.kt} and Reactive Architecture:}
+    Manages UI state using Kotlin \texttt{StateFlow} and coroutines. When an application is selected, it dispatches an asynchronous coroutine on \texttt{Dispatchers.IO} to query the cache endpoint. If uncached, it binds to \texttt{AnalysisForegroundService.kt} to upload the binary and initiate periodic polling.
+
+    \item \textbf{\texttt{ReportExporter.kt} --- On-Device Canvas PDF Generator:}
+    Rather than embedding heavy Java PDF libraries (such as iText or PDFBox) which inflate APK size and cause compatibility issues on Android, \texttt{ReportExporter.kt} directly uses Android's native \texttt{android.graphics.pdf.PdfDocument} and \texttt{android.graphics.Canvas}. It programmatically measures text dimensions, manages A4 page breaks (595 $\times$ 842 PostScript points), draws structured summary headers, and formats vulnerability tables with clean borders.
+\end{itemize}
+
+\subsection{Backend Gateway and Orchestrator (\texttt{api/main.py})}
+The backend gateway is built with FastAPI and runs on Uvicorn:
+
+\begin{itemize}
+    \item \textbf{Endpoint Routing:} Exposes \texttt{POST /api/v1/analyze} for multipart APK binary uploads, returning a unique \texttt{run\_id} (UUIDv4) and HTTP 200. Exposes \texttt{GET /api/v1/status/\{run\_id\}} for progress polling and \texttt{GET /api/v1/report/\{run\_id\}} for fetching verified findings.
+    \item \textbf{Pre-Check Cache Endpoint:} Exposes \texttt{GET /api/v1/cache/check/\{sha256\}}. It checks whether \texttt{runs/cache/\{sha256\}.json} exists on disk. If present, it deserializes and returns the report instantly ($<0.5$\,s), skipping APK upload entirely.
+    \item \textbf{Execution Supervisor:} Wraps the static analysis engines in isolated subprocesses using Python's \texttt{subprocess} module. It monitors process exit codes, memory consumption, and wall-clock execution time, automatically invoking the fallback engine if FlowDroid fails.
+\end{itemize}
+
+\subsection{Static Analysis Engine and Smali AST Fallback (\texttt{fallback\_analyzer/})}
+The custom Tier-2 Fallback Analyzer contains five specialized modules:
+
+\begin{itemize}
+    \item \textbf{\texttt{analyzer.py}:} The orchestrator script. It extracts the APK's SHA-256 hash, runs \texttt{Apktool} to decompile resources and bytecode into Smali assembly, triggers the instruction scanner, filters findings through Axplorer, links sources and sinks, and writes the canonical JSON output.
+    \item \textbf{\texttt{scanner.py}:} A multi-threaded streaming regex engine. It scans Smali files line-by-line for method invocation instructions (\texttt{invoke-virtual}, \texttt{invoke-static}, \texttt{invoke-direct}), extracting class names, method signatures, parameter descriptors, and line numbers. Each call is matched against the normalized SuSi catalog.
+    \item \textbf{\texttt{linker.py}:} Associates discovered source and sink calls based on structural proximity:
+    \begin{itemize}
+        \item \textbf{Level 1 (Same Method):} Source and sink execute within the exact same method body.
+        \item \textbf{Level 2 (Same Class):} Source and sink reside in different methods of the same class.
+        \item \textbf{Level 3 (Component Scope):} Source and sink reside within inner classes or lifecycle callbacks of the same Android component (e.g., Activity or Service).
+        \item \textbf{Level 4 (Cross-Component):} Source and sink reside in unrelated classes. Level-4 links are pruned to prevent false positives.
+    \end{itemize}
+    \item \textbf{\texttt{permission\_mapper.py}:} Ingests Axplorer framework and SDK mappings. For each source API call, it identifies the required Android permissions (e.g., \texttt{ACCESS\_FINE\_LOCATION}). It cross-checks these against the target app's \texttt{AndroidManifest.xml}. If the permission is not declared, the source is flagged as dead code and excluded from active leakage findings.
+    \item \textbf{\texttt{susi\_loader.py}:} Parses \texttt{SourcesAndSinks.txt}, normalizes JVM type descriptors (e.g., converting \texttt{java.lang.String} to \texttt{Ljava/lang/String;}), and categorizes signatures into standardized threat types.
+\end{itemize}
+
+\section{Algorithms and Technical Decisions}
+\subsection{Core Algorithms}
+
+\subsubsection{Algorithm 1: Dual-Tier Static Failover Logic}
+The static analysis execution follows a resilient failover algorithm:
+\begin{enumerate}
+    \item Receive APK binary and target package name.
+    \item Compute SHA-256 hash and check if \texttt{runs/cache/\{sha256\}.json} exists. If yes, return cached report.
+    \item Launch Tier-1 FlowDroid subprocess with a 15\,GB heap ceiling and a 30-minute safety timeout.
+    \item Monitor execution:
+    \begin{itemize}
+        \item If FlowDroid completes with exit code 0 and non-empty output, parse XML taint paths into canonical findings and persist to cache.
+        \item If FlowDroid times out, exits with an out-of-memory error (exit code 137 or JVM OutOfMemoryError), or generates a null callgraph, immediately terminate the subprocess and trigger Tier~2.
+    \end{itemize}
+    \item Execute Tier-2 Fallback Analyzer: decompile via \texttt{Apktool}, stream Smali instructions, match SuSi signatures, cross-reference Axplorer permissions against \texttt{AndroidManifest.xml}, link sources and sinks across Levels 1--3, and persist canonical findings to cache.
+\end{enumerate}
+
+\subsubsection{Algorithm 2: Structural Proximity Linking and Dead-Code Elimination}
+The fallback linking algorithm is defined as follows:
+\begin{enumerate}
+    \item Parse \texttt{AndroidManifest.xml} to obtain the set of declared permissions $\mathcal{P}_{\text{declared}}$.
+    \item For each detected source call $s \in \mathcal{S}$, look up its required permissions $\mathcal{P}_{\text{req}}(s)$ in the Axplorer database.
+    \item If $\mathcal{P}_{\text{req}}(s) \neq \emptyset$ and $\mathcal{P}_{\text{req}}(s) \cap \mathcal{P}_{\text{declared}} = \emptyset$, mark $s$ as ungranted dead code and discard it from active taint candidates.
+    \item For each remaining active source $s$ and active sink $k \in \mathcal{K}$:
+    \begin{itemize}
+        \item If $\text{method}(s) == \text{method}(k)$, assign Link Level~1 and High Confidence.
+        \item Else if $\text{class}(s) == \text{class}(k)$, assign Link Level~2 and High Confidence.
+        \item Else if $\text{outer\_class}(s) == \text{outer\_class}(k)$, assign Link Level~3 and Medium Confidence.
+        \item Else, discard the link (Level 4 pruned).
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Technical Decisions and Rationale}
+Three key technical decisions guided the implementation:
+
+\begin{enumerate}
+    \item \textbf{Decision 1 --- Streaming Smali Regex vs. Heavy AST Graph Construction:}
+    Building full Abstract Syntax Trees (ASTs) or Interprocedural Control Flow Graphs (ICFGs) for multi-dex production applications consumes massive amounts of memory, which causes FlowDroid to crash. By streaming Smali bytecode line-by-line with regular expressions, memory consumption is strictly linear $\mathcal{O}(N)$ relative to file size, guaranteeing zero crashes regardless of application complexity.
+    
+    \item \textbf{Decision 2 --- Native Canvas PDF Generation vs. Third-Party Libraries:}
+    Integrating Java-based PDF libraries (e.g., iText or Apache PDFBox) increases Android APK size by 15\,MB--25\,MB and introduces method count overhead and licensing restrictions. Using Android's native \texttt{PdfDocument} Canvas API provides zero external dependencies, complete layout control, and fast on-device PDF generation.
+
+    \item \textbf{Decision 3 --- Factual Reporting vs. Heuristic Risk Scoring:}
+    Initial prototypes calculated heuristic 0--10 numerical risk scores. Following academic evaluation, arbitrary numerical scores were replaced with strictly factual, verifiable evidence: exact source API signatures, sink destination signatures, structural link levels, required permissions, and manifest verification status.
+\end{enumerate}
+
+\section{Tools, Frameworks and Technologies}
+Table~\ref{tab:it1_tools} details all tools, frameworks, languages, and datasets utilized during Iteration 1.
+
+\begin{table}[htbp]
+\centering
+\caption{Tools, Frameworks, and Technologies Utilized in Iteration 1}
+\label{tab:it1_tools}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|l|p{6.5cm}|}
+\hline
+\textbf{Technology / Tool} & \textbf{Version} & \textbf{Subsystem} & \textbf{Purpose and Role in System} \\
+\hline
+\textbf{Kotlin} & 1.9.22 & Mobile Client & Primary programming language for native Android client development. \\
+\hline
+\textbf{Jetpack Compose} & BOM 2024.02 & Mobile Client & Declarative UI toolkit for rendering application cards, findings, and dialogs. \\
+\hline
+\textbf{Retrofit \& OkHttp} & 2.9.0 / 4.12.0 & Mobile Client & HTTP client library for multipart APK uploads and REST API polling. \\
+\hline
+\textbf{Android Foreground Service} & API 26--34 & Mobile Client & Manages persistent background analysis tasks and displays progress notifications. \\
+\hline
+\textbf{Android Canvas PdfDocument} & Native SDK & Mobile Client & Zero-dependency on-device multi-page PDF generation engine. \\
+\hline
+\textbf{Python} & 3.10 / 3.11 / 3.12 & Backend \& Engine & Programming language for API gateway, orchestrator, and fallback analyzer. \\
+\hline
+\textbf{FastAPI \& Uvicorn} & 0.110.0 / 0.28.0 & Backend Daemon & High-performance asynchronous REST API framework and ASGI web server. \\
+\hline
+\textbf{FlowDroid} & 2.15.1 & Static Engine (Tier 1) & Academic IFDS/IDE static taint analysis engine for precise taint tracking. \\
+\hline
+\textbf{Apktool} & 2.9.3 & Static Engine (Tier 2) & Reverse engineering utility for decoding APK binaries into Smali assembly. \\
+\hline
+\textbf{SuSi Threat Catalog} & 2014 / 2020 & Static Engine & Scientific catalog of categorized Android source and sink API signatures. \\
+\hline
+\textbf{Axplorer Datasets} & API 25 Mapping & Static Engine & Scientific database mapping Android API signatures to required permissions. \\
+\hline
+\textbf{Pytest} & 9.1.1 & Testing & Automated testing framework for unit and integration verification suites. \\
+\hline
+\textbf{GitHub Actions} & Cloud CI/CD & DevOps & Continuous integration pipeline building and testing across multiple Python runtimes. \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Demonstration Evidence}
+This section provides empirical visual evidence of the working Iteration 1 implementation across the Android mobile client, the backend orchestration gateway, and the automated verification suite.
+
+\subsection{Mobile Client Application Screens}
+Figure~\ref{fig:demo_app_catalog} shows the home screen of the Android mobile client, enumerating user-installed applications via Android's native \texttt{PackageManager} with search filtering and instant cache status indicators.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.42\textwidth]{ThesisFigs/demo_app_catalog.png}
+    \caption{AndroidGuard Mobile Client --- Installed Application Enumeration Screen}
+    \label{fig:demo_app_catalog}
+\end{figure}
+
+Figure~\ref{fig:demo_cache_hit} illustrates the instant SHA-256 cache pre-check protocol in action. When an application that has already been analyzed is selected, the client computes its hash locally and loads the verified audit report in under 0.5 seconds without uploading the APK binary.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.42\textwidth]{ThesisFigs/demo_cache_hit.png}
+    \caption{Instant SHA-256 Cache Pre-Check Result Loaded in Under 0.5 Seconds}
+    \label{fig:demo_cache_hit}
+\end{figure}
+
+Figure~\ref{fig:demo_audit_progress} demonstrates the active audit execution flow. The mobile client tracks analysis progress while communicating with the backend gateway, backed by an Android Foreground Service to prevent OS process termination.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.42\textwidth]{ThesisFigs/demo_audit_progress.png}
+    \caption{Active Audit Execution and Foreground Service Progress Tracking}
+    \label{fig:demo_audit_progress}
+\end{figure}
+
+Figure~\ref{fig:demo_vulnerability_findings} presents the Findings Screen, displaying verified data leakage traces. Each card details the source method, sink destination, structural link level (L1--L3), required permissions, and manifest verification status.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.42\textwidth]{ThesisFigs/demo_vulnerability_findings.png}
+    \caption{Verified Source-to-Sink Vulnerability Findings Viewer Screen}
+    \label{fig:demo_vulnerability_findings}
+\end{figure}
+
+Figure~\ref{fig:demo_pdf_report} shows the on-device PDF audit dossier generated directly on the smartphone using Android's native Canvas API, formatted as an A4 document with structured metadata and itemized findings tables.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.42\textwidth]{ThesisFigs/demo_pdf_report.png}
+    \caption{On-Device Synthesized PDF Audit Dossier Generated via Android Canvas}
+    \label{fig:demo_pdf_report}
+\end{figure}
+
+\subsection{Backend Orchestration and Verification Evidence}
+Figure~\ref{fig:demo_backend_terminal} captures the FastAPI backend gateway running under Uvicorn, demonstrating incoming REST queries, cache hit responses, background worker enqueuing, and static engine supervision.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.88\textwidth]{ThesisFigs/demo_backend_terminal.png}
+    \caption{FastAPI Gateway Daemon Terminal Output Showing API Routing and Engine Execution}
+    \label{fig:demo_backend_terminal}
+\end{figure}
+
+Figure~\ref{fig:demo_test_suite} demonstrates the automated Pytest verification suite running across the codebase, confirming that all 19 unit and integration tests passed cleanly in 2.87 seconds with zero failures.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.88\textwidth]{ThesisFigs/demo_test_suite.png}
+    \caption{Automated Pytest Suite Execution Demonstrating 100\% Passing Tests}
+    \label{fig:demo_test_suite}
+\end{figure}
+
+\section{Iteration Outcome}
+Iteration 1 was completed successfully on schedule, fulfilling all planned milestones for the static analysis foundation:
+
+\begin{itemize}
+    \item \textbf{100\% Deliverables Achieved:} All 13 planned components---including the dual-tier engine, the fallback analyzer, Axplorer permission mapping, the SHA-256 pre-check cache, the Jetpack Compose mobile client, the Canvas PDF exporter, and the FastAPI daemon---were fully implemented and verified.
+    \item \textbf{Zero-Crash Stability:} The Tier-2 Fallback Analyzer achieved a 100\% completion rate across all tested APKs, successfully resolving the memory exhaustion failures of FlowDroid.
+    \item \textbf{Sub-Second Caching:} The client-side SHA-256 pre-check reduced repeat audit times from over 45 seconds to under 0.5 seconds, saving network bandwidth.
+    \item \textbf{Zero-Defect Test Suite:} All 19 automated unit and integration tests passed cleanly in under 3 seconds, verified continuously through GitHub Actions CI/CD.
+    \item \textbf{Preparedness for Iteration 2:} With the static analysis foundation solidly established, the platform is fully prepared for Iteration 2, which introduces on-device dynamic network traffic interception using a local non-root Android \texttt{VpnService}.
+\end{itemize}

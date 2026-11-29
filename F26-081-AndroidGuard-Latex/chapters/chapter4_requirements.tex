@@ -1,0 +1,329 @@
+\chapter{Software Requirements}
+\label{chap:requirements}
+
+\section{User Interactions / Use Cases}
+The functional capabilities of AndroidGuard are defined through user interactions and system use cases spanning the mobile client and the backend analysis server. The platform interacts with three primary actors:
+
+\begin{enumerate}
+    \item \textbf{Primary Actor (Mobile User / Security Auditor):} The smartphone owner or security analyst who operates the native Android client application on their physical device or emulator. The user selects installed applications, initiates static and dynamic audits, monitors background progress, reviews vulnerability findings, and exports formal PDF audit dossiers.
+    \item \textbf{Secondary Actor (Backend Orchestration Server):} The automated FastAPI service that executes compute-intensive tasks, manages background execution queues, supervises failover from FlowDroid to the Smali AST Fallback Analyzer, queries the SHA-256 cache, runs web policy scrapers, and invokes the LLM policy discrepancy engine.
+    \item \textbf{External Actor (Google Play Store \& Remote Services):} The public application marketplace hosting target application metadata, developer privacy policy URLs, and standardized Data Safety Sections.
+\end{enumerate}
+
+\section{Use Case Diagram}
+Figure~\ref{fig:use_case_diagram} illustrates the complete Use Case Diagram for the AndroidGuard platform, showing user interactions with the mobile client, internal backend processes, and interactions with external repositories.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{ThesisFigs/use_case_diagram.png}
+    \caption{Use Case Diagram of the AndroidGuard Platform}
+    \label{fig:use_case_diagram}
+\end{figure}
+
+\section{Detailed Use Cases}
+To properly document the system requirements, the following eight core use cases capture the complete operational lifecycle of AndroidGuard:
+
+\subsection{UC-01: Enumerate and Select Installed Application}
+\begin{itemize}
+    \item \textbf{Actor:} Mobile User / Auditor.
+    \item \textbf{Preconditions:} The AndroidGuard client is launched on an Android device running Android 8.0 (API 26) or higher.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item User navigates to the application catalog screen.
+        \item AndroidGuard queries the Android \texttt{PackageManager} to retrieve all non-system user-installed applications.
+        \item The system displays application titles, package names, version strings, application icons, and audited status badges.
+        \item User selects a target application to audit.
+    \end{enumerate}
+    \item \textbf{Alternative Flow (System App Filtering):} If the user toggles system applications, AndroidGuard updates the list to include pre-installed vendor applications.
+    \item \textbf{Postconditions:} The target application's base APK path and package metadata are loaded into the client runtime state.
+\end{itemize}
+
+\subsection{UC-02: Query Instant SHA-256 Pre-Check Cache}
+\begin{itemize}
+    \item \textbf{Actor:} Mobile User, Backend Server.
+    \item \textbf{Preconditions:} User has selected an installed application for audit.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item Client reads the base APK binary from internal storage and computes its SHA-256 cryptographic hash using a streaming buffer.
+        \item Client issues an HTTP GET request to \texttt{/api/v1/cache/check/\{sha256\}}.
+        \item Backend checks its on-disk cache store (\texttt{runs/cache/}).
+        \item On a cache hit, the server immediately returns the complete, previously verified audit JSON report in under 0.5 seconds.
+        \item Client aborts the 50\,MB+ binary file upload and transitions directly to the findings screen.
+    \end{enumerate}
+    \item \textbf{Alternative Flow (Cache Miss):} If the SHA-256 hash does not exist in the cache, the server responds with \texttt{\{cached: false\}}, and the client initiates the binary upload pipeline (UC-03).
+    \item \textbf{Postconditions:} Repeat analysis turnaround is reduced by over 99\%, conserving cellular data and server computation.
+\end{itemize}
+
+\subsection{UC-03: Execute Dual-Tier Static Taint Analysis with Failover}
+\begin{itemize}
+    \item \textbf{Actor:} Backend Server.
+    \item \textbf{Preconditions:} An APK binary has been uploaded to the backend server following a cache miss.
+    \item \textbf{Main Success Scenario (Tier 1 Success):}
+    \begin{enumerate}
+        \item Backend assigns a unique \texttt{run\_id} and writes the binary to \texttt{runs/uploads/}.
+        \item Server launches FlowDroid within an isolated 15\,GB JVM harness bounded by a 30-minute safety timeout ceiling.
+        \item FlowDroid successfully constructs the Interprocedural Finite Distributive Subset (IFDS) taint graph and writes findings to XML.
+        \item Server parses the XML findings and saves the result to the cache store.
+    \end{enumerate}
+    \item \textbf{Alternative Flow (Tier 1 OOM or Timeout $\rightarrow$ Failover to Tier 2):}
+    \begin{enumerate}
+        \item If FlowDroid exhausts memory (OOM) or exceeds 30 minutes on a large APK (e.g., YouTube), the execution watchdog intercepts the failure.
+        \item The server updates the job stage to inform the client of failover.
+        \item The server automatically engages the Tier-2 Smali AST Fallback Analyzer.
+        \item The fallback engine decompiles the APK via \texttt{Apktool}, streams Smali instructions line-by-line using multiprocessing regex scanning, and links sources to sinks across Levels 1--3 proximity boundaries.
+        \item Complete findings are generated without crashing.
+    \end{enumerate}
+    \item \textbf{Postconditions:} A verified static findings report is stored on disk with a zero-crash operational guarantee.
+\end{itemize}
+
+\subsection{UC-04: Cross-Reference Code Permissions with Axplorer}
+\begin{itemize}
+    \item \textbf{Actor:} Backend Static Engine.
+    \item \textbf{Preconditions:} Sensitive source and sink method invocations have been identified in application bytecode.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item Static analyzer extracts declared permissions from the target application's \texttt{AndroidManifest.xml}.
+        \item Discovered source API signatures are looked up in the scientific Axplorer framework and SDK permission maps.
+        \item If the detected source API requires an Android permission, the engine verifies whether that permission is actively declared in the manifest.
+        \item If the required permission is declared, the finding is confirmed as an active, executable data flow.
+        \item If the permission is missing, the engine flags the call as dead or ungranted code and filters it out from definitive leaks.
+    \end{enumerate}
+    \item \textbf{Postconditions:} Dead-code false positives from unused third-party SDK classes are eliminated from the report.
+\end{itemize}
+
+\subsection{UC-05: Capture and Filter Dynamic Traffic via Local VPN}
+\begin{itemize}
+    \item \textbf{Actor:} Mobile User, Android Client.
+    \item \textbf{Preconditions:} Target application is installed on the user handset; user authorizes the local Android \texttt{VpnService}.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item User starts dynamic traffic monitoring for the selected application.
+        \item AndroidGuard establishes an on-device local VPN tunnel using Android's native \texttt{VpnService}.
+        \item The client filters all outgoing IP packets by the target application's Linux User Identifier (UID), discarding background operating system noise.
+        \item Outbound destination domains are matched against Disconnect.me and EasyPrivacy tracker blocklists.
+        \item Unencrypted HTTP connections are inspected to detect sensitive user identifiers (e.g., IMEI, Android ID) transmitted in plaintext.
+        \item The filtered network stream is compiled into a structured network telemetry log.
+    \end{enumerate}
+    \item \textbf{Postconditions:} Non-root network telemetry is captured and synchronized with the backend.
+\end{itemize}
+
+\subsection{UC-06: Scrape Developer Privacy Policy and Play Store Data Safety}
+\begin{itemize}
+    \item \textbf{Actor:} Backend Server, Google Play Store.
+    \item \textbf{Preconditions:} Target application is published on the Google Play Store with a known package identifier.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item Backend queries the Google Play Store web page for the target package.
+        \item Scraper extracts the standardized Google Play Data Safety Section (DSS), capturing self-reported data collection and sharing disclosures.
+        \item Scraper retrieves the developer's external privacy policy URL and renders the webpage using a headless browser to extract full policy text.
+        \item Text is cleaned, normalized, and segmented into semantic sections.
+    \end{enumerate}
+    \item \textbf{Alternative Flow (Missing Privacy Policy):} If the developer has not provided a privacy policy URL on Google Play, the system records this omission as direct evidence of privacy non-compliance.
+    \item \textbf{Postconditions:} Normalized legal disclosures are exported to JSON for automated LLM compliance reasoning.
+\end{itemize}
+
+\subsection{UC-07: Verify Policy-Code Discrepancies via LLM}
+\begin{itemize}
+    \item \textbf{Actor:} Backend Server (LLM Engine).
+    \item \textbf{Preconditions:} Static findings (UC-03, UC-04), dynamic network traces (UC-05), and scraped policy disclosures (UC-06) are available.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item The triangulation engine constructs a structured prompt summarizing empirical findings (accessed sensitive APIs and network exfiltration endpoints).
+        \item The prompt pairs empirical findings with the application's stated privacy policy clauses and declared manifest permissions.
+        \item The LLM processes the prompt to evaluate whether each empirical data transfer is legally disclosed.
+        \item The LLM outputs a structured verdict flagging undisclosed data harvesting (e.g., \textit{``Location accessed in code and sent to tracker domain, but omitted from privacy policy''}).
+    \end{enumerate}
+    \item \textbf{Postconditions:} An explainable, objective compliance verdict is generated for the final audit dossier.
+\end{itemize}
+
+\subsection{UC-08: View Findings and Export On-Device PDF Dossier}
+\begin{itemize}
+    \item \textbf{Actor:} Mobile User.
+    \item \textbf{Preconditions:} Audit analysis is completed and results are received by the mobile client.
+    \item \textbf{Main Success Scenario:}
+    \begin{enumerate}
+        \item Mobile client displays an interactive findings screen featuring categorized vulnerability cards.
+        \item User reviews verified source-to-sink method traces, detected tracker domains, and policy discrepancy alerts.
+        \item User taps \textbf{Export PDF}.
+        \item AndroidGuard invokes its on-device native Canvas PDF rendering engine (\texttt{ReportExporter.kt}).
+        \item A multi-page, formatted A4 PDF audit dossier is synthesized and saved directly to the device's local storage.
+    \end{enumerate}
+    \item \textbf{Postconditions:} A standalone, shareable security audit document is generated with zero external cloud dependencies.
+\end{itemize}
+
+\section{Functional Requirements}
+The functional requirements of AndroidGuard are structured across five architectural subsystems:
+
+\subsection{Mobile Client Subsystem (\texttt{android\_app/})}
+\begin{itemize}
+    \item \textbf{FR-01 (Application Discovery):} The system shall enumerate all user-installed applications on the device, displaying application names, package identifiers, versions, icons, and audit badges.
+    \item \textbf{FR-02 (Local Cryptographic Hashing):} The system shall compute the SHA-256 cryptographic hash of selected APK binaries directly on the mobile handset using buffered streaming.
+    \item \textbf{FR-03 (Cache Pre-Check Query):} The system shall query \texttt{GET /api/v1/cache/check/\{sha256\}} prior to binary upload and immediately display results on a cache hit.
+    \item \textbf{FR-04 (Background Analysis Service):} The system shall execute analysis monitoring inside an Android Foreground Service (FGS) with live notification updates to prevent process termination by the operating system.
+    \item \textbf{FR-05 (Findings Visualization):} The system shall render structured vulnerability cards detailing verified Source and Sink method signatures, structural link levels (L1, L2, L3), and permission verification statuses.
+    \item \textbf{FR-06 (On-Device PDF Synthesis):} The system shall synthesize multi-page PDF audit reports directly on the device using native Android Canvas graphics without external web APIs.
+\end{itemize}
+
+\subsection{Backend Gateway and Caching Subsystem (\texttt{api/})}
+\begin{itemize}
+    \item \textbf{FR-07 (Multipart Binary Ingestion):} The system shall expose a RESTful \texttt{POST /api/v1/analyze} endpoint accepting multipart APK uploads, validating file signatures, and assigning unique UUID job identifiers.
+    \item \textbf{FR-08 (Asynchronous Job Orchestration):} The system shall process analysis jobs asynchronously using background task workers, decoupling execution from HTTP request-response lifecycles.
+    \item \textbf{FR-09 (Job Status Reporting):} The system shall provide an endpoint \texttt{GET /api/v1/status/\{run\_id\}} returning real-time execution stages, timestamps, and engine status indicators.
+    \item \textbf{FR-10 (Deterministic Cache Management):} The system shall persist completed analysis reports keyed by APK SHA-256 digests in an on-disk JSON store (\texttt{runs/cache/}).
+\end{itemize}
+
+\subsection{Dual-Tier Static Analysis Subsystem}
+\begin{itemize}
+    \item \textbf{FR-11 (FlowDroid Tier 1 Execution):} The system shall execute FlowDroid static taint analysis within an isolated JVM process configured with a 15\,GB heap allocation (\texttt{-Xmx15g}).
+    \item \textbf{FR-12 (Execution Safety Ceiling):} The system shall enforce a strict 30-minute (1800-second) timeout ceiling on FlowDroid execution, cleanly terminating the JVM process upon timeout expiry.
+    \item \textbf{FR-13 (Automated Engine Failover):} If FlowDroid crashes due to an out-of-memory error or exceeds the timeout ceiling, the orchestrator shall automatically engage the Tier-2 Fallback Analyzer.
+    \item \textbf{FR-14 (Smali Bytecode Disassembly):} The fallback analyzer shall decompile APK binaries into Smali assembly using multi-threaded \texttt{Apktool} extraction.
+    \item \textbf{FR-15 (Instruction Streaming Scanner):} The fallback engine shall scan Smali files line-by-line using multiprocessing regular expressions to identify SuSi-classified Sources and Sinks with linear $\mathcal{O}(N)$ memory complexity.
+    \item \textbf{FR-16 (3-Tier Proximity Linking):} The fallback engine shall link sources and sinks across Level~1 (same method), Level~2 (same class), and Level~3 (component/inner class) boundaries, while discarding Level~4 cross-component associations.
+    \item \textbf{FR-17 (Axplorer Permission Validation):} The engine shall cross-reference discovered source APIs against \texttt{AndroidManifest.xml} using Axplorer mappings, flagging ungranted methods as dead code.
+\end{itemize}
+
+\subsection{Dynamic Network Interception Subsystem (Iteration 2 --- Delivered)}
+\begin{itemize}
+    \item \textbf{FR-18 (Non-Root Local VPN Tunnel):} The mobile client shall create an on-device local VPN tunnel via Android's \texttt{VpnService} without requiring device rooting, extracting DNS QNAME and TLS \texttt{ClientHello} SNI metadata while routing QUIC (\texttt{UDP:443}) and IPv6 fallback traffic cleanly onto IPv4 TCP.
+    \item \textbf{FR-19 (Per-App VPN Package Routing):} The VPN shall isolate outbound traffic strictly to the audited target package using Android's \texttt{VpnService.Builder.addAllowedApplication(packageName)}, excluding unrelated operating system and background app noise.
+    \item \textbf{FR-20 (Multi-Feed Tracker & Threat Matching):} The system shall match outbound destination domains against bundled multi-source threat catalogs (Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, dynamic DNS suffixes, exfiltration webhook bins, and mobile ad SDK seeds) and correlate hits conservatively with filtered static privacy-to-network paths.
+    \item \textbf{FR-21 (Cleartext HTTP Leak Detection):} The system shall inspect unencrypted HTTP packet payloads to detect sensitive user data (IMEI, Android ID, location coordinates, tokens) transmitted in plaintext and report confirmed cleartext leaks separately from correlated HTTPS risks.
+\end{itemize}
+
+\subsection{Policy Scraping and LLM Triangulation Subsystem}
+\begin{itemize}
+    \item \textbf{FR-22 (Play Store Data Safety Scraping):} The system shall extract standardized Data Safety Section (DSS) declarations directly from the target application's Google Play Store webpage.
+    \item \textbf{FR-23 (Developer Privacy Policy Extraction):} The system shall retrieve external developer privacy policy URLs from Google Play and extract full policy text using headless browser automation.
+    \item \textbf{FR-24 (Missing Policy Non-Compliance Flagging):} The system shall flag applications lacking an accessible privacy policy as non-compliant whenever empirical data transmission is detected.
+    \item \textbf{FR-25 (LLM Policy-Code Discrepancy Reasoning):} The system shall feed empirical findings (static code flows and dynamic network packets) alongside scraped policy clauses into an LLM to identify undisclosed data exfiltration.
+\end{itemize}
+
+\section{Non-Functional Requirements}
+The non-functional requirements ensure performance, robustness, usability, and security across the platform:
+
+\subsection{Reliability}
+\begin{itemize}
+    \item \textbf{NFR-01 (Zero-Crash Guarantee):} The static analysis pipeline shall never crash or terminate empty-handed; in 100\% of cases where FlowDroid fails, the Tier-2 Fallback Analyzer shall engage and deliver findings.
+    \item \textbf{NFR-02 (Subprocess Isolation):} Analysis engines shall execute in isolated operating system subprocesses so that any external crash does not compromise the running FastAPI gateway.
+    \item \textbf{NFR-03 (Fault-Tolerant Parsing):} Bytecode and XML parsers shall gracefully handle malformed lines, obfuscated class names, and synthetic compiler artifacts without throwing unhandled exceptions.
+\end{itemize}
+
+\subsection{Usability}
+\begin{itemize}
+    \item \textbf{NFR-04 (Accessible Mobile Interface):} The Android client UI shall adhere to Material Design 3 guidelines, featuring high-contrast typography, clear status indicators, and an intuitive workflow requiring no security expertise.
+    \item \textbf{NFR-05 (Self-Contained Reporting):} Generated PDF reports shall be completely self-contained and formatted in standard A4 layout, readable on any standard PDF viewer without internet connectivity.
+    \item \textbf{NFR-06 (Strictly Factual Presentation):} All vulnerability findings shall present concrete, verifiable facts (method signatures, line numbers, permissions) while completely avoiding ungrounded speculative risk scores or letter grades.
+\end{itemize}
+
+\subsection{Performance}
+\begin{itemize}
+    \item \textbf{NFR-07 (Sub-Second Cache Turnaround):} When an application's SHA-256 hash matches an existing record in the server cache, complete audit findings shall be returned to the client in under 0.5 seconds.
+    \item \textbf{NFR-08 (Linear Memory Complexity):} The Tier-2 Fallback Analyzer shall maintain linear $\mathcal{O}(N)$ memory complexity relative to disassembled file size, consuming less than 2\,GB of RAM regardless of APK size.
+    \item \textbf{NFR-09 (Multi-Core Parallel Scanning):} Bytecode regex streaming shall utilize all available CPU worker cores via Python multiprocessing to minimize disassembly scan duration.
+\end{itemize}
+
+\subsection{Security}
+\begin{itemize}
+    \item \textbf{NFR-10 (User Data Privacy):} AndroidGuard shall never harvest, record, or exfiltrate private user photos, contacts, credentials, or personal documents; audits are conducted strictly on application binaries and network metadata.
+    \item \textbf{NFR-11 (Non-Root Compliance):} Dynamic network monitoring shall operate strictly within standard Android \texttt{VpnService} user-space permissions, requiring no rooting, bootloader unlocking, or operating system tampering.
+    \item \textbf{NFR-12 (Transport Security):} In local LAN/USB development builds, mobile-to-backend FastAPI communication uses configurable HTTP dev endpoints; production cloud deployments require TLS reverse-proxy termination (HTTPS on port 443) to protect uploaded APKs in transit.
+\end{itemize}
+
+\section{Acceptance Criteria}
+Table~\ref{tab:acceptance_criteria} defines the objective acceptance criteria for validating system requirements.
+
+\begin{table}[htbp]
+\centering
+\caption{System Acceptance Criteria Matrix}
+\label{tab:acceptance_criteria}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|p{5cm}|p{6.5cm}|c|}
+\hline
+\textbf{Requirement ID} & \textbf{Evaluation Scenario} & \textbf{Measurable Acceptance Criteria} & \textbf{Status} \\
+\hline
+\textbf{FR-02 / FR-03} & Compute SHA-256 of 4.2\,MB APK and query cache. & Query returns \texttt{cached: true} in $<0.5$\,s; APK binary upload is skipped. & \textbf{Pass} \\
+\hline
+\textbf{FR-11 / FR-12} & FlowDroid analysis exceeding 30 minutes on large APK. & Process terminated cleanly at 1800\,s; watchdog initiates failover. & \textbf{Pass} \\
+\hline
+\textbf{FR-13 / NFR-01} & FlowDroid crashes due to JVM memory exhaustion. & Orchestrator catches failure, logs stage update, and completes via Fallback Analyzer. & \textbf{Pass} \\
+\hline
+\textbf{FR-16} & Parse synthetic Smali classes with L1, L2, L3, and L4 hits. & Correctly classifies L1, L2, and L3; discards Level 4 cross-component paths. & \textbf{Pass} \\
+\hline
+\textbf{FR-17} & Cross-reference candidate source API with Axplorer dataset. & Confirms active permission if in manifest; flags ungranted calls as dead code. & \textbf{Pass} \\
+\hline
+\textbf{FR-06} & Generate audit PDF dossier on physical Android device. & A4 PDF formatted with headers, leak cards, and pagination saved to storage. & \textbf{Pass} \\
+\hline
+\textbf{NFR-08} & Fallback scan on 80\,MB production APK. & Peak RAM consumption remains $<2$\,GB; completes without memory errors. & \textbf{Pass} \\
+\hline
+\textbf{NFR-10 / NFR-11} & Execute on-device local VPN on Android 14 handset. & Captures target app packets without root or user CA certificate injection. & \textbf{Pass} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Requirements Traceability}
+Table~\ref{tab:traceability_matrix} presents the Requirements Traceability Matrix, mapping functional requirements to system modules, architectural components, implementation files, and verification test cases.
+
+\begin{table}[htbp]
+\centering
+\caption{Requirements Traceability Matrix}
+\label{tab:traceability_matrix}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|l|l|l|}
+\hline
+\textbf{Req ID} & \textbf{System Subsystem} & \textbf{Architectural Component} & \textbf{Primary Source File} & \textbf{Verification Test Case} \\
+\hline
+\textbf{FR-01} & Mobile Client & Installed Apps Catalog & \texttt{MainActivity.kt} & Manual System Test \\
+\hline
+\textbf{FR-02} & Mobile Client & Cryptographic Streaming & \texttt{CryptoUtils.kt} & \texttt{test\_crypto\_hash()} \\
+\hline
+\textbf{FR-03} & Mobile / Gateway & SHA-256 Cache Router & \texttt{api/main.py} & \texttt{test\_cache\_miss\_and\_check} \\
+\hline
+\textbf{FR-04} & Mobile Client & Background Analysis FGS & \texttt{AnalysisService.kt} & Android Integration Test \\
+\hline
+\textbf{FR-05} & Mobile Client & Vulnerability Card View & \texttt{ResultScreen.kt} & Manual UI Inspection \\
+\hline
+\textbf{FR-06} & Mobile Client & Native Canvas PDF Engine & \texttt{ReportExporter.kt} & Device Export Test \\
+\hline
+\textbf{FR-07} & Gateway & Multipart REST Upload & \texttt{api/main.py} & \texttt{test\_upload\_apk\_endpoint} \\
+\hline
+\textbf{FR-08} & Gateway & Asynchronous Task Queue & \texttt{api/main.py} & \texttt{test\_upload\_apk\_endpoint} \\
+\hline
+\textbf{FR-09} & Gateway & Status Polling Endpoint & \texttt{api/main.py} & \texttt{test\_status\_not\_found} \\
+\hline
+\textbf{FR-10} & Gateway & On-Disk JSON Cache Store & \texttt{api/main.py} & \texttt{test\_cache\_miss\_and\_check} \\
+\hline
+\textbf{FR-11} & Static Engine & FlowDroid Execution Harness & \texttt{api/main.py} & \texttt{test\_flowdroid\_harness} \\
+\hline
+\textbf{FR-12} & Static Engine & 30-Minute Safety Watchdog & \texttt{api/main.py} & Timeout Emulation Test \\
+\hline
+\textbf{FR-13} & Static Engine & Automatic Failover Router & \texttt{api/main.py} & Failover Resilience Test \\
+\hline
+\textbf{FR-14} & Fallback Analyzer & Bytecode Disassembly & \texttt{smali\_extractor.py} & Extraction Benchmark Test \\
+\hline
+\textbf{FR-15} & Fallback Analyzer & Multiprocessing Regex Stream & \texttt{scanner.py} & \texttt{test\_scanner} \\
+\hline
+\textbf{FR-16} & Fallback Analyzer & 3-Tier Proximity Linker & \texttt{linker.py} & \texttt{test\_linker\_levels} \\
+\hline
+\textbf{FR-17} & Fallback Analyzer & Axplorer Permission Mapper & \texttt{permission\_mapper.py} & \texttt{test\_downgrade\_missing\_perm} \\
+\hline
+\textbf{FR-18} & Dynamic Engine & Android Local VPN Service & \texttt{LocalVpnService.kt} & VPN Connection Test \\
+\hline
+\textbf{FR-19} & Dynamic Engine & UID Traffic Isolation & \texttt{PacketFilter.kt} & Packet Sniffing Benchmark \\
+\hline
+\textbf{FR-20} & Dynamic Engine & Tracker Blocklist Matcher & \texttt{TrackerMatcher.kt} & Blocklist Match Test \\
+\hline
+\textbf{FR-21} & Dynamic Engine & Plaintext HTTP Inspector & \texttt{HttpInspector.kt} & HTTP Leak Detection Test \\
+\hline
+\textbf{FR-22} & Policy Module & Play Store DSS Scraper & \texttt{dss\_scraper.py} & Web Scraping Unit Test \\
+\hline
+\textbf{FR-23} & Policy Module & Headless Browser Scraper & \texttt{policy\_scraper.py} & Playwright Policy Test \\
+\hline
+\textbf{FR-24} & Policy Module & Missing Policy Detector & \texttt{policy\_scraper.py} & Non-Compliance Assertion \\
+\hline
+\textbf{FR-25} & LLM Module & Policy-Code Triangulation & \texttt{llm\_verifier.py} & Discrepancy Prompt Test \\
+\hline
+\end{tabular}%
+}
+\end{table}

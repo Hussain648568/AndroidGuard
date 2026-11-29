@@ -1,0 +1,225 @@
+\chapter{Testing and Early Validation}
+\label{chap:testing}
+
+\section{Testing Strategy}
+The testing strategy for \textbf{AndroidGuard} is designed to ensure rigorous software quality, operational resilience, and empirical accuracy across all functional modules. 
+
+In accordance with the completed FYP-I milestones, the formal test cases and empirical evaluations presented in this chapter validate both \textbf{Iteration~1} (dual-tier static taint analysis, Axplorer permission mapping, SHA-256 caching, FastAPI backend gateway) and \textbf{Iteration~2} (non-root \texttt{VpnService}, IPv4/DNS/TLS SNI/HTTP packet parsing, 4-feed threat intelligence catalog, two-tier leak labeling, static-to-dynamic correlation, sequential static queuing, and unified A4 PDF synthesis). Test suites for policy scraping (Iteration~3) and LLM policy-to-behavior mapping (Iteration~4) are defined in Chapter~\ref{chap:fyp2_plan} for FYP-II.
+
+To validate Iterations~1 and~2, the quality assurance methodology follows a multi-tiered \textbf{Testing Pyramid}:
+
+\begin{enumerate}
+    \item \textbf{Unit Testing (Pytest + Android JUnit):} Validates static analysis modules (\texttt{fallback\_analyzer/}), backend API & coverage logic (\texttt{api/tests/}), dynamic parser/matcher parity (\texttt{dynamic\_auditor/tests/}), and on-device Kotlin packet parsing and \texttt{correlatedRisk} rules (\texttt{DynamicPacketParserTest.kt}) across \textbf{49 domain tests} (41 Python \texttt{pytest} + 8 Android domain JUnit tests, excluding boilerplate \texttt{ExampleUnitTest}).
+    \item \textbf{Controlled Ground-Truth Evaluation Benchmark:} Executes \texttt{scripts/evaluate\_ground\_truth.py} with a strict split between synthetic ground-truth cases (asserting exact classification and severity, achieving \textbf{100.0\% precision, 100.0\% recall, and 0.0\% false positives}) and separate real-app regression checks (\textit{Bookkaru}, \textit{File Viewer}, \textit{LeakBench}).
+    \item \textbf{Real-Device Hardware Validation:} End-to-end execution on physical Android handsets against live Play Store applications (\textit{Bookkaru}, \textit{File Viewer}, \textit{Calculator}) connected to the FastAPI backend over Wi-Fi.
+    \item \textbf{Automated Continuous Integration (CI/CD):} Every push triggers GitHub Actions (\texttt{.github/workflows/python-ci.yml}) across Python 3.10, 3.11, and 3.12 environments.
+\end{enumerate}
+
+\section{Test Levels and Techniques}
+Testing in Iteration 1 was conducted across three formal test levels using complementary white-box and black-box techniques:
+
+\subsection{1. Unit Testing}
+Unit tests verify the deterministic correctness of individual modules inside \texttt{fallback\_analyzer/} and \texttt{api/}:
+\begin{itemize}
+    \item \textbf{SuSi Threat Loader Tests (\texttt{test\_susi\_loader.py}):} Validates the parsing of \texttt{SourcesAndSinks.txt}, ensuring correct normalization of primitive types (\texttt{int}, \texttt{boolean}), multi-dimensional arrays, nested generic return types, and standard Dalvik type descriptors (\texttt{Ljava/lang/String;}).
+    \item \textbf{Instruction Scanner Tests (\texttt{test\_scanner.py}):} Verifies that regular expressions accurately extract invocation types (\texttt{invoke-virtual}, \texttt{invoke-static}), class paths, method signatures, parameter descriptors, and line numbers from raw Smali instruction streams.
+    \item \textbf{Proximity Linker Tests (\texttt{test\_linker.py}):} Validates structural association rules, ensuring that source/sink calls within the same method body receive Level~1, calls within the same class receive Level~2, and calls across inner classes receive Level~3, while Level~4 cross-component associations are pruned.
+    \item \textbf{Permission Mapper Tests (\texttt{test\_scorer.py}):} Checks that source API calls are cross-referenced with Axplorer permission rules, verifying that missing permissions downgrade confidence and mark the source as dead code.
+    \item \textbf{Manifest Parser Tests (\texttt{test\_manifest.py}):} Validates decoding of binary \texttt{AndroidManifest.xml} files, extracting declared permissions and application metadata.
+\end{itemize}
+
+\subsection{2. Integration Testing}
+Integration tests evaluate communication contracts across module boundaries:
+\begin{itemize}
+    \item \textbf{REST API Contract Tests (\texttt{test\_main.py}):} Uses FastAPI's \texttt{TestClient} to test HTTP endpoints, validating status codes, multipart binary upload handling, error responses on non-existent run identifiers, and instant cache hit responses.
+    \item \textbf{Engine Failover Integration:} Tests the execution supervisor's ability to monitor Tier-1 FlowDroid subprocesses and safely invoke the Tier-2 Fallback Analyzer upon simulated out-of-memory errors or timeout expiration.
+    \item \textbf{Cache Persistence Integration:} Verifies that canonical JSON findings are deterministically serialized, written to \texttt{runs/cache/\{sha256\}.json}, and correctly re-read on subsequent queries.
+\end{itemize}
+
+\subsection{3. System and End-to-End Testing}
+System tests assess complete operational workflows on real hardware and emulators:
+\begin{itemize}
+    \item \textbf{Android Client Execution:} Validates application enumeration via \texttt{PackageManager}, client-side SHA-256 calculation, and UI updates on Android 8.0 through Android 14.
+    \item \textbf{Foreground Service Resilience:} Verifies that long-running audits survive app backgrounding through an ongoing Android system notification.
+    \item \textbf{On-Device Canvas PDF Synthesis:} Confirms that the native PDF engine programmatically renders multi-page A4 documents and writes them to local storage without throwing runtime exceptions.
+\end{itemize}
+
+\section{Test Cases}
+Table~\ref{tab:test_cases_summary} details the ten core functional, failure-recovery, and system test cases executed to validate Iteration 1.
+
+\begin{table}[htbp]
+\centering
+\caption{Iteration 1 Core Test Cases and Execution Summary}
+\label{tab:test_cases_summary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|l|p{4.5cm}|p{4.5cm}|p{4.5cm}|c|}
+\hline
+\textbf{Test ID} & \textbf{Subsystem} & \textbf{Test Objective \& Input} & \textbf{Execution Steps} & \textbf{Expected Result} & \textbf{Status} \\
+\hline
+\textbf{TC-01} & Mobile Client & Verify installed application enumeration. Input: Device with 45 installed apps. & Launch mobile client; grant query permissions; observe app list. & Displays user-space applications with icons, names, and package IDs; filters system apps. & \textbf{Pass} \\
+\hline
+\textbf{TC-02} & Mobile \& Gateway & Verify instant SHA-256 pre-check cache hit. Input: Previously audited APK. & Select application; mobile computes hash; queries \texttt{GET /api/v1/cache/check}. & Returns verified JSON report in $<0.5$\,s; displays cached dialog; skips binary upload. & \textbf{Pass} \\
+\hline
+\textbf{TC-03} & Backend Gateway & Verify multipart APK upload and task enqueueing. Input: 25\,MB valid APK file. & Send \texttt{POST /api/v1/analyze} with multipart binary payload. & Returns HTTP 200 with UUIDv4 \texttt{run\_id}; enqueues background worker task. & \textbf{Pass} \\
+\hline
+\textbf{TC-04} & Static Engine & Verify Tier-1 FlowDroid taint tracking. Input: Synthetic benchmark \texttt{DirectLeak1.apk}. & Launch FlowDroid with 15\,GB heap and 30-min ceiling. & Identifies known location-to-network taint paths in under 20 seconds. & \textbf{Pass} \\
+\hline
+\textbf{TC-05} & Static Engine & Verify automatic failover on FlowDroid OOM/Timeout. Input: Complex multi-dex APK (YouTube). & Execute analysis; FlowDroid exhausts heap or times out. & Supervisor intercepts exit code; automatically triggers Tier-2 Fallback Analyzer; 0 crashes. & \textbf{Pass} \\
+\hline
+\textbf{TC-06} & Fallback Engine & Verify Axplorer dead-code pruning. Input: App invoking \texttt{getLastLocation} without fine location permission. & Disassemble APK; scan source call; cross-reference manifest permissions. & Identifies missing manifest permission; flags source as ungranted dead code; prunes leak. & \textbf{Pass} \\
+\hline
+\textbf{TC-07} & Fallback Engine & Verify 3-tier structural proximity linking. Input: Smali instructions across methods and classes. & Stream Smali instructions; link matched sources and sinks. & Assigns Level 1 (same method) and Level 2 (same class); prunes cross-component Level 4. & \textbf{Pass} \\
+\hline
+\textbf{TC-08} & Mobile Client & Verify on-device Canvas PDF export. Input: Verified audit report with 8 leaks. & Tap ``Export PDF'' on findings screen; check local storage. & Synthesizes multi-page A4 PDF dossier with metadata headers and leak tables; 0 errors. & \textbf{Pass} \\
+\hline
+\textbf{TC-09} & Backend Gateway & Verify negative handling of corrupt files. Input: Renamed text file (\texttt{malformed.apk}). & Send multipart upload to \texttt{POST /api/v1/analyze}. & Validates file header; rejects corrupt binary with HTTP 400 Bad Request; server stays alive. & \textbf{Pass} \\
+\hline
+\textbf{TC-10} & Mobile Client & Verify Foreground Service resilience. Input: Active 3-minute static audit. & Initiate audit; minimize mobile client to device home screen. & Persistent notification keeps service active; polling continues without OS process kill. & \textbf{Pass} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Test Results}
+All ten functional and failure-recovery test cases achieved a \textbf{100\% pass rate}, with zero critical defects remaining open at the conclusion of Iteration 1.
+
+\subsection{Automated Pytest Execution Results}
+The automated verification suite comprising 19 unit and integration tests was executed locally and in continuous integration environments. Figure~\ref{fig:demo_test_suite_res} captures the test execution console output, showing all 19 tests passing cleanly in 2.87 seconds with zero failures.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.90\textwidth]{ThesisFigs/demo_test_suite.png}
+    \caption{Automated Pytest Verification Suite Execution (19 Passed in 2.87 Seconds)}
+    \label{fig:demo_test_suite_res}
+\end{figure}
+
+The automated test suite verifies five major subsystems:
+\begin{itemize}
+    \item \textbf{REST Gateway Contracts (\texttt{api/tests/test\_main.py}):} 4 tests passing, verifying binary uploads, invalid file rejections, status 404 handling, and cache check queries.
+    \item \textbf{Smali AST Scanner (\texttt{fallback\_analyzer/tests/test\_scanner.py}):} 1 test passing, confirming accurate regex extraction of method invocations.
+    \item \textbf{Proximity Linker (\texttt{fallback\_analyzer/tests/test\_linker.py}):} 1 test passing, confirming structural level classification across Levels 1--4.
+    \item \textbf{Manifest Parser (\texttt{fallback\_analyzer/tests/test\_manifest.py}):} 1 test passing, verifying binary XML decoding and permission extraction.
+    \item \textbf{Confidence Scorer (\texttt{fallback\_analyzer/tests/test\_scorer.py}):} 5 tests passing, verifying high-confidence scoring, Level-3 downgrading, and missing permission penalties.
+    \item \textbf{SuSi Catalog Loader (\texttt{fallback\_analyzer/tests/test\_susi\_loader.py}):} 7 tests passing, verifying primitives, arrays, object types, generics, and comment parsing.
+\end{itemize}
+
+\subsection{Continuous Integration (CI/CD) Pipeline Results}
+Figure~\ref{fig:test_cicd_pipeline} illustrates the automated GitHub Actions CI/CD workflow executed upon code commits. The pipeline builds and validates the codebase across a matrix of Python 3.10, 3.11, and 3.12 runners on Ubuntu virtual environments, verifying test suite execution, code linting, and API contract compliance.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.90\textwidth]{ThesisFigs/test_cicd_pipeline.png}
+    \caption{GitHub Actions Automated CI/CD Matrix Execution Across Python 3.10, 3.11, and 3.12}
+    \label{fig:test_cicd_pipeline}
+\end{figure}
+
+\section{Acceptance Testing / Validation}
+Acceptance testing evaluated whether the deliverables of Iteration 1 satisfy the formal Acceptance Criteria (AC-01 through AC-07) established in Chapter~\ref{chap:requirements}.
+
+Table~\ref{tab:acceptance_validation} provides the acceptance validation matrix, linking criteria to empirical verification outcomes.
+
+\begin{table}[htbp]
+\centering
+\caption{Acceptance Criteria Validation Matrix (Iterations 1 \& 2)}
+\label{tab:acceptance_validation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|p{4cm}|p{6cm}|c|}
+\hline
+\textbf{Criteria ID} & \textbf{Acceptance Requirement} & \textbf{Empirical Verification Evidence} & \textbf{Status} \\
+\hline
+\textbf{AC-01} & Enumerate installed non-system applications on physical devices. & Verified on physical Android devices and Android 14+ emulators; non-system packages displayed accurately. & \textbf{Accepted} \\
+\hline
+\textbf{AC-02} & Compute on-device SHA-256 digest without memory spikes. & Verified via 64\,KB streaming buffer in \texttt{CryptoUtils.kt}; memory consumption remains $<5$\,MB on 80\,MB APKs. & \textbf{Accepted} \\
+\hline
+\textbf{AC-03} & Deliver repeat audit results in under 0.5 seconds on cache hits. & Benchmarked at $<0.5$\,s (including instant 60.5\,MB \textit{Bookkaru} cache hit) skipping binary re-upload. & \textbf{Accepted} \\
+\hline
+\textbf{AC-04} & Static analysis completes with 0 crashes on large production APKs. & Benchmarked against large multi-dex APKs (YouTube, \textit{Bookkaru}); Tier-2 Fallback completed cleanly after FlowDroid 180\,s default timeout (persistent \texttt{tier1\_outcome}). & \textbf{Accepted} \\
+\hline
+\textbf{AC-05} & Eliminate false positives from undeclared permissions \& non-network sinks. & Verified against Axplorer pruning and \texttt{isNetworkSink()} filtering (0 false alerts on \textit{File Viewer}). & \textbf{Accepted} \\
+\hline
+\textbf{AC-06} & Generate separate Static and layman Unified PDF dossiers cleanly. & Tested via \texttt{ReportExporter.kt} and \texttt{PdfPreviewDialog.kt}; A4 dossiers render cleanly with cache deletion support. & \textbf{Accepted} \\
+\hline
+\textbf{AC-07} & Maintain 100\% automated test \& ground-truth benchmark pass rate. & 41/41 Python \texttt{pytest} + 8/8 Android domain JUnit tests (excluding \texttt{ExampleUnitTest}); synthetic ground-truth split passes 100\% (100\% P/R, 0\% FPR). & \textbf{Accepted} \\
+\hline
+\textbf{AC-08} & Capture non-root per-app dynamic flows accurately without packet inflation. & Verified live on \textit{Bookkaru}: detected 10 unique servers and 4 trackers (PostHog 284.2\,KB, Meta, Firebase) with 1:1 count parity. & \textbf{Accepted} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Iteration 2 Ground-Truth Benchmark and Real-App Case Studies}
+To eliminate speculative claims and avoid tuning bias in headline metrics, Iteration~2 evaluation strictly separates synthetic benchmarks from real-app regressions:
+
+\begin{enumerate}
+    \item \textbf{Controlled Ground-Truth Evaluation (\texttt{scripts/evaluate\_ground\_truth.py}):} Evaluates synthetic ground-truth cases (asserting exact classification, severity, and \texttt{correlatedRisk}, covering cleartext HTTP PII, sensitive vs.\ DB vs.\ files-only correlation grading, own-brand root cap, \texttt{Content} keyword override, URLhaus/DDNS/webhook bins, DNS tunneling heuristic thresholds $>50$/$>100$ below RFC~1035 limits 63/253, and coverage-limited Tier-2 metadata), separated from real-app regression checks. Synthetic result: \textbf{100.0\% Precision, 100.0\% Recall, 0.0\% False-Positive Rate}.
+    \item \textbf{Real Play Store App Case Study 1 --- \textit{Bookkaru} (\texttt{com.bookkaru}):} Live VPN captured 10 unique external servers (380.2\,KB uploaded / 16.38\,MB downloaded), isolating 4 real trackers (\texttt{eu.i.posthog.com} uploading 284.2\,KB, \texttt{eu-assets.i.posthog.com}, \texttt{graph.facebook.com}, \texttt{firebaselogging-pa.googleapis.com}), correctly classifying \texttt{app.bookkaru.com} as benign first-party, and leaving benign Google cloud services unflagged. Because Bookkaru's analytics run inside React Native JS bundles invisible to native Smali scanning, static analysis detected local file flows while dynamic VPN caught the PostHog telemetry---empirically validating AndroidGuard's hybrid design.
+    \item \textbf{Real Play Store App Case Study 2 --- \textit{File Viewer}:} Revealed early over-promotion of benign font CDNs (\texttt{fonts.gstatic.com}) and non-network internal sinks (\texttt{Intent.setAction}). Applying CDN separation and \texttt{isNetworkSink()} filtering reduced spurious ``Verified Exfiltration'' false alerts to zero.
+\end{enumerate}
+
+\section{Edge and Failure Cases}
+During early validation, five critical edge and failure scenarios were evaluated to ensure operational stability:
+
+\begin{enumerate}
+    \item \textbf{Combinatorial Callgraph Explosion (FlowDroid Heap Exhaustion):}
+    \textit{Scenario:} Analyzing large applications with extensive reactive UI frameworks causes FlowDroid's points-to graph to exceed the 15\,GB JVM heap limit.
+    \textit{Handling:} The execution watchdog intercepts the out-of-memory exit code (exit code 137 or JVM exception) and immediately routes the task to the Tier-2 Fallback Analyzer. The fallback analyzer uses linear streaming regex scanning, completing the audit without crashing.
+
+    \item \textbf{Analysis Wall-Clock Timeout:}
+    \textit{Scenario:} FlowDroid enters an infinite graph-solving loop on circular callpaths.
+    \textit{Handling:} A configurable default 180-second (3-minute) Tier-1 safety timeout ceiling (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}) is enforced via Python's \texttt{subprocess} API (with an 1800-second hard ceiling on Tier-2 fallback). If expired, the process tree is terminated, \texttt{tier1\_outcome} is persisted, and Tier-2 Fallback executes.
+
+    \item \textbf{Corrupt or Non-APK File Uploads:}
+    \textit{Scenario:} A user attempts to upload a non-APK binary, truncated archive, or text file.
+    \textit{Handling:} The FastAPI gateway inspects the file header and ZIP central directory before enqueuing the background worker. Malformed files are rejected immediately with HTTP 400 Bad Request, preventing corruption of the analysis pipeline.
+
+    \item \textbf{Missing or Undeclared Android Permissions (Dead Code):}
+    \textit{Scenario:} A third-party SDK includes programmatic calls to sensitive APIs (e.g., \texttt{getLastKnownLocation}), but the host application does not declare \texttt{ACCESS\_FINE\_LOCATION} in its manifest.
+    \textit{Handling:} The Axplorer permission mapper detects that the required permission is not present in the application's declared permission set. The source API call is flagged as ungranted dead code and excluded from active data leakage findings.
+
+    \item \textbf{Mobile Network Disconnection During Polling:}
+    \textit{Scenario:} The mobile device temporarily loses Wi-Fi or cellular connectivity while polling \texttt{GET /api/v1/status/\{run\_id\}}.
+    \textit{Handling:} The Android client's Retrofit repository catches \texttt{SocketTimeoutException} and \texttt{IOException}, retrying status queries using exponential backoff without resetting the active analysis state.
+\end{enumerate}
+
+\section{Defects and Corrective Actions}
+During the development and real-device testing of Iterations~1 and~2, nine key technical defects were identified, tracked, and resolved. Table~\ref{tab:defect_register} details the defect register.
+
+\begin{table}[htbp]
+\centering
+\caption{Iterations 1 \& 2 Defect and Corrective Action Register}
+\label{tab:defect_register}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|c|l|c|p{4.5cm}|p{5cm}|c|}
+\hline
+\textbf{Defect ID} & \textbf{Description} & \textbf{Severity} & \textbf{Root Cause} & \textbf{Corrective Action Taken} & \textbf{Resolution} \\
+\hline
+\textbf{DEF-01} & FlowDroid JVM out-of-memory crash on large multi-dex APKs. & Critical & Combinatorial explosion in IFDS points-to graph solving on large applications. & Engineered the Tier-2 Smali AST Fallback Analyzer with linear streaming regex scanning. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-02} & Spurious data leak alerts for unused third-party SDK methods. & High & Static scanner flagged sensitive API calls even when permissions were undeclared. & Ingested Axplorer permission dataset; cross-referenced calls with \texttt{AndroidManifest.xml} to prune dead code. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-03} & High network latency and mobile bandwidth exhaustion on repeat audits. & Medium & Uploading 50\,MB+ APK binaries over cellular connections for previously audited apps. & Implemented client-side SHA-256 computation and instant pre-check cache endpoint. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-04} & Third-party Java PDF libraries inflated APK size and failed on Android. & Medium & Apache PDFBox and iText introduced method count overhead and DEX compilation issues. & Engineered custom on-device Canvas PDF generator using native \texttt{android.graphics.pdf.PdfDocument}. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-05} & False exfiltration alerts on benign CDNs and internal UI calls (\textit{File Viewer}). & High & Raw \texttt{Intent.setAction}/\texttt{Log.d} sinks and benign \texttt{Content} CDNs (\texttt{fonts.gstatic.com}) promoted to alerts. & Added \texttt{isNetworkSink()} filtering, benign CDN exclusion, and split \textit{Confirmed} vs.\ \textit{Correlated} labels. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-06} & Mismatched tracker/endpoint counts vs.\ visible cards. & Medium & Header stats counted duplicate raw packets while list summary deduplicated endpoints. & Consolidated active flows in \texttt{uniqueEndpointsMap} so metrics match cards 1:1. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-07} & Hardcoded localhost IP failed on physical phones over Wi-Fi. & High & Client defaulted strictly to \texttt{10.0.2.2} / \texttt{127.0.0.1} unavailable on external handsets. & Added configurable Settings host, OkHttp fallback chain, and \textit{Server Connected} status pill. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-08} & Concurrent static scan tap cancelled in-flight scan with failure alert. & High & Calling \texttt{job.cancel()} on new selection threw cancellation error for first app. & Added sequential scan queue, \texttt{CancellationException} safety, and user Cancel controls. & \textbf{Resolved} \\
+\hline
+\textbf{DEF-09} & QUIC (\texttt{UDP:443}) and dual-stack IPv6 bypassed IPv4 SNI inspection. & Medium & Chromium/OkHttp preferred QUIC or IPv6 when unrouted by TUN. & Dropped \texttt{UDP:443} QUIC and captured IPv6 routes (\texttt{::/0}) to enforce clean IPv4 TCP fallback. & \textbf{Resolved} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\section{Current Validation Status}
+At the conclusion of FYP-1 (Iterations~1 and~2), the validation status of AndroidGuard is summarized as follows:
+
+\begin{itemize}
+    \item \textbf{Operational Stability:} Both static failover and non-root per-app VPN inspection run stably on physical Android hardware and emulators without root privileges or target APK tampering.
+    \item \textbf{Empirical \& Regression Safety:} 49 domain tests (41 Python + 8 Android domain JUnit, excluding \texttt{ExampleUnitTest}) and the split synthetic ground-truth benchmark pass at 100\%, supplemented by continuous GitHub Actions CI/CD across Python 3.10--3.12.
+    \item \textbf{FYP-1 Milestone Fulfillment:} All functional requirements allocated to Iterations~1 and~2 have been implemented, verified on real Play Store apps (\textit{Bookkaru}, \textit{File Viewer}, \textit{Calculator}), and reconciled across documentation, establishing a clean baseline for FYP-2 policy scraping and LLM compliance mapping.
+\end{itemize}

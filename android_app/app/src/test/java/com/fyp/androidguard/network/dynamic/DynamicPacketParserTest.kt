@@ -96,13 +96,13 @@ class DynamicPacketParserTest {
         assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, res1.classification)
         assertEquals(DynamicThreatLevel.MEDIUM, res1.threatLevel)
         assertEquals("Meta", res1.entity)
-        assertFalse(res1.isVerifiedExfiltration)
+        assertFalse(res1.correlatedRisk)
 
         // 2. With static taint correlation
         val res2 = matcher.evaluatePacket(packet, staticTaintSources = listOf("TelephonyManager.getDeviceId() -> IMEI"))
         assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, res2.classification)
         assertEquals(DynamicThreatLevel.HIGH, res2.threatLevel)
-        assertTrue(res2.isVerifiedExfiltration)
+        assertTrue(res2.correlatedRisk)
         assertEquals("TelephonyManager.getDeviceId() -> IMEI", res2.correlatedStaticSource)
     }
 
@@ -189,7 +189,7 @@ class DynamicPacketParserTest {
         assertEquals(DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE, dnsRes.classification)
         assertEquals(DynamicThreatLevel.HIGH, dnsRes.threatLevel)
 
-        // 3. Unknown third-party promoted when static taint exists
+        // 3. Unknown third-party never receives CORRELATED RISK tag even with static taint
         val undeclaredPacket = ParsedNetworkPacket(
             protocol = DynamicProtocolType.TCP,
             srcIp = "10.0.0.1",
@@ -205,9 +205,11 @@ class DynamicPacketParserTest {
             undeclaredPacket,
             staticTaintSources = listOf("LocationManager.getLastKnownLocation()")
         )
-        assertEquals(DynamicThreatLevel.MEDIUM, taintedRes.threatLevel)
-        assertTrue(taintedRes.isVerifiedExfiltration)
-        assertEquals("LocationManager.getLastKnownLocation()", taintedRes.correlatedStaticSource)
+        assertEquals(DynamicThreatClassification.UNKNOWN_THIRD_PARTY, taintedRes.classification)
+        assertEquals(DynamicThreatLevel.LOW, taintedRes.threatLevel)
+        assertFalse(taintedRes.correlatedRisk)
+        assertTrue(taintedRes.isOwnerUnverified)
+        assertNull(taintedRes.correlatedStaticSource)
     }
 
     @Test
@@ -261,7 +263,7 @@ class DynamicPacketParserTest {
     fun testConfirmedVsCorrelatedAndBenignCdnZeroFalsePositives() {
         val matcher = ThreatIntelligenceMatcher()
 
-        // 1. Plaintext HTTP PII -> Confirmed cleartext leak
+        // 1. Plaintext HTTP PII -> Confirmed cleartext leak (no static taint needed)
         val httpLeak = ParsedNetworkPacket(
             protocol = DynamicProtocolType.TCP,
             srcIp = "10.0.0.2",
@@ -278,7 +280,7 @@ class DynamicPacketParserTest {
         val resHttp = matcher.evaluatePacket(httpLeak)
         assertEquals(DynamicThreatClassification.PLAINTEXT_PII, resHttp.classification)
         assertEquals(DynamicThreatLevel.HIGH, resHttp.threatLevel)
-        assertTrue(resHttp.isVerifiedExfiltration)
+        assertFalse(resHttp.correlatedRisk)
 
         // 2. HTTPS Tracker + static source -> Correlated risk with clear explanation
         val trackerHttps = ParsedNetworkPacket(
@@ -295,7 +297,7 @@ class DynamicPacketParserTest {
         val resCorr = matcher.evaluatePacket(trackerHttps, staticTaintSources = listOf("GPS Location Data"))
         assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, resCorr.classification)
         assertEquals(DynamicThreatLevel.HIGH, resCorr.threatLevel)
-        assertTrue(resCorr.isVerifiedExfiltration)
+        assertTrue(resCorr.correlatedRisk)
         assertTrue(resCorr.reason.contains("Correlated risk"))
 
         // 3. Benign font CDN even when static file taint exists -> Zero false positive
@@ -312,18 +314,18 @@ class DynamicPacketParserTest {
         )
         val resFont = matcher.evaluatePacket(fontCdn, staticTaintSources = listOf("Device Files & Storage"))
         assertEquals(DynamicThreatLevel.LOW, resFont.threatLevel)
-        assertFalse(resFont.isVerifiedExfiltration)
+        assertFalse(resFont.correlatedRisk)
     }
 
     @Test
-    fun testStrictReverseDnsFirstPartyAndDomainLevelDowngrade() {
+    fun testOwnBrandRootCapSensitivityAndKeywordRules() {
         val matcher = ThreatIntelligenceMatcher()
 
-        // 1. Product segment / generic app name must NOT whitelist unrelated root domains
+        // 1. Generic product word must NOT whitelist weather.com
         DynamicAuditManager.startSession("com.mystudio.weather", "Weather Pro")
         val weatherHints = DynamicAuditManager.getFirstPartyHints()
         assertEquals(listOf("mystudio.com"), weatherHints)
-        val weatherPacket = ParsedNetworkPacket(
+        val basePacket = ParsedNetworkPacket(
             protocol = DynamicProtocolType.TCP,
             srcIp = "10.0.0.2",
             dstIp = "23.1.2.3",
@@ -334,43 +336,62 @@ class DynamicPacketParserTest {
             domain = "weather.com",
             sni = "weather.com"
         )
-        val resWeather = matcher.evaluatePacket(weatherPacket, firstPartyDomains = weatherHints)
-        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resWeather.classification)
-        DynamicAuditManager.stopSession()
-
-        // 2. Known limitation regression: com.yandex.yango infers yandex.com only, NOT yango.com
-        DynamicAuditManager.startSession("com.yandex.yango", "Yango")
-        val yangoHints = DynamicAuditManager.getFirstPartyHints()
-        assertEquals(listOf("yandex.com"), yangoHints)
-
-        val yandexPacket = weatherPacket.copy(domain = "api.yandex.com", sni = "api.yandex.com")
-        val resYandex = matcher.evaluatePacket(yandexPacket, firstPartyDomains = yangoHints)
-        assertEquals(DynamicThreatClassification.FIRST_PARTY, resYandex.classification)
-        assertEquals("First-Party (Inferred)", resYandex.entity)
-
-        val yangoPacket = weatherPacket.copy(domain = "yango.com", sni = "yango.com")
-        val resYango = matcher.evaluatePacket(yangoPacket, firstPartyDomains = yangoHints)
-        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resYango.classification)
-
-        // Explicit telemetry subdomain on inferred first-party host still goes to tracker evaluation
-        val telemetryYandex = weatherPacket.copy(domain = "telemetry.yandex.com", sni = "telemetry.yandex.com")
         assertNotEquals(
             DynamicThreatClassification.FIRST_PARTY,
-            matcher.evaluatePacket(telemetryYandex, firstPartyDomains = yangoHints).classification
+            matcher.evaluatePacket(basePacket, firstPartyDomains = weatherHints).classification
         )
         DynamicAuditManager.stopSession()
 
-        // 3. Single-feed root-domain hit without tracker keyword stays MEDIUM even with static taint,
-        // while tracker-keyword subdomain or explicit endpoint stays HIGH.
-        val rootSubPacket = weatherPacket.copy(domain = "m.facebook.com", sni = "m.facebook.com")
-        val resRoot = matcher.evaluatePacket(rootSubPacket, staticTaintSources = listOf("GPS Location Data"))
-        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, resRoot.classification)
-        assertEquals(DynamicThreatLevel.MEDIUM, resRoot.threatLevel)
-        assertTrue(resRoot.reason.contains("domain-level"))
-        assertTrue(resRoot.reason.contains("owner unverified"))
+        // 2. Own-brand root Disconnect match is NEVER whitelisted and capped at MEDIUM (no CORRELATED RISK)
+        val ownBrandPacket = basePacket.copy(domain = "m.facebook.com", sni = "m.facebook.com")
+        val resOwn = matcher.evaluatePacket(
+            ownBrandPacket,
+            packageName = "com.acme.facebook",
+            appLabel = "Facebook Lite",
+            staticTaintSources = listOf("GPS Location Data")
+        )
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, resOwn.classification)
+        assertEquals(DynamicThreatLevel.MEDIUM, resOwn.threatLevel)
+        assertTrue(resOwn.isOwnerUnverified)
+        assertFalse(resOwn.correlatedRisk)
 
-        val kwSubPacket = weatherPacket.copy(domain = "analytics.facebook.com", sni = "analytics.facebook.com")
-        val resKw = matcher.evaluatePacket(kwSubPacket, staticTaintSources = listOf("GPS Location Data"))
+        // 3. Unrelated Disconnect root match keeps normal sensitivity-based HIGH severity
+        val nonOwnRes = matcher.evaluatePacket(
+            ownBrandPacket,
+            packageName = "com.acme.shop",
+            appLabel = "ShopDemo",
+            staticTaintSources = listOf("GPS Location Data")
+        )
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, nonOwnRes.classification)
+        assertEquals(DynamicThreatLevel.HIGH, nonOwnRes.threatLevel)
+        assertTrue(nonOwnRes.correlatedRisk)
+        assertFalse(nonOwnRes.isOwnerUnverified)
+
+        // 4. Source sensitivity tiers on trackers: DB -> MEDIUM, files-only -> LOW
+        val resDb = matcher.evaluatePacket(
+            ownBrandPacket,
+            packageName = "com.acme.shop",
+            staticTaintSources = listOf("Stored App Database / User Records")
+        )
+        assertEquals(DynamicThreatLevel.MEDIUM, resDb.threatLevel)
+        assertTrue(resDb.correlatedRisk)
+
+        val resFiles = matcher.evaluatePacket(
+            ownBrandPacket,
+            packageName = "com.acme.shop",
+            staticTaintSources = listOf("Device Files & Storage")
+        )
+        assertEquals(DynamicThreatLevel.LOW, resFiles.threatLevel)
+        assertTrue(resFiles.correlatedRisk)
+
+        // 5. Tracker keyword keeps HIGH even when domain matches own brand token
+        val kwPacket = basePacket.copy(domain = "analytics.facebook.com", sni = "analytics.facebook.com")
+        val resKw = matcher.evaluatePacket(
+            kwPacket,
+            packageName = "com.acme.facebook",
+            staticTaintSources = listOf("GPS Location Data")
+        )
         assertEquals(DynamicThreatLevel.HIGH, resKw.threatLevel)
+        assertTrue(resKw.correlatedRisk)
     }
 }

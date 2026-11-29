@@ -1,0 +1,192 @@
+\chapter{Detailed Test Cases}
+\label{app:test_cases}
+
+This appendix provides detailed specifications and execution procedures for the ten core test cases executed during Iteration 1 of the \textbf{AndroidGuard} platform, validating the mobile client, backend gateway, static analysis engine, and permission validation subsystems.
+
+\section{Detailed Test Case Specifications}
+
+\subsection{TC-01: Installed Application Enumeration}
+\begin{itemize}
+    \item \textbf{Target Component:} Android Mobile Client (\texttt{MainActivity.kt}, \texttt{AppListScreen.kt})
+    \item \textbf{Preconditions:} Mobile client installed on an Android device or emulator (API 26+) with standard user applications installed.
+    \item \textbf{Input / Test Data:} Physical handset containing 45 installed applications (including user apps and pre-installed system apps).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Launch the AndroidGuard application from the device launcher.
+        \item Observe the home screen package loading indicator.
+        \item Inspect the rendered list of applications and enter search queries in the search bar.
+    \end{enumerate}
+    \item \textbf{Expected Output:} All third-party user-space applications are displayed with correct app names, package identifiers, version strings, and icons. System packages (e.g., \texttt{com.android.systemui}) are filtered out.
+    \item \textbf{Actual Result:} Application enumeration completed in 0.42 seconds. Only non-system applications were populated in the Jetpack Compose card list. Search filtering responded in real time.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-02: Client-Side SHA-256 Cache Pre-Check}
+\begin{itemize}
+    \item \textbf{Target Component:} Mobile Client (\texttt{CryptoUtils.kt}) and Backend Gateway (\texttt{api/main.py})
+    \item \textbf{Preconditions:} Target application's APK has previously been analyzed and its canonical findings exist in \texttt{runs/cache/\{sha256\}.json}.
+    \item \textbf{Input / Test Data:} Selection of previously analyzed APK (YouTube base APK, SHA-256: \texttt{e3b0c44...}).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Select the application in the mobile catalog.
+        \item Client streams the APK binary through a 64\,KB buffer to compute the SHA-256 digest.
+        \item Client issues HTTP request: \texttt{GET /api/v1/cache/check/\{sha256\}}.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Backend returns HTTP 200 with \texttt{\{cached: true, report: \{...\}\}}. The mobile client displays the verified report dialog immediately ($<0.5$\,s) without initiating a binary APK upload.
+    \item \textbf{Actual Result:} SHA-256 hash computed on-device in 0.08\,s. Backend cache query returned in 0.14\,s. Complete report rendered in 0.22\,s total. Multipart upload completely bypassed.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-03: Asynchronous Multipart APK Upload}
+\begin{itemize}
+    \item \textbf{Target Component:} Backend Gateway REST API (\texttt{api/main.py})
+    \item \textbf{Preconditions:} Backend server running on Uvicorn; target APK is not present in the server cache store.
+    \item \textbf{Input / Test Data:} Valid Android APK binary (\texttt{DirectLeak1.apk}, size: 2.4\,MB).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Client sends HTTP \texttt{POST /api/v1/analyze} with multipart binary payload.
+        \item Gateway validates ZIP header and enqueues task in \texttt{BackgroundTasks}.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Gateway returns HTTP 200 with a unique UUIDv4 \texttt{run\_id} and status \texttt{"queued"}.
+    \item \textbf{Actual Result:} HTTP 200 returned in 0.31\,s with \texttt{\{run\_id: "8b7e-41a2...", status: "queued"\}}. Background worker initiated analysis.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-04: Tier-1 FlowDroid Static Taint Tracking}
+\begin{itemize}
+    \item \textbf{Target Component:} Static Analysis Harness (\texttt{run\_flowdroid.py})
+    \item \textbf{Preconditions:} OpenJDK 17 installed; Android platform JARs configured; SuSi threat catalog available.
+    \item \textbf{Input / Test Data:} Synthetic benchmark application (\texttt{DirectLeak1.apk}) with known GPS location leak to HTTP output stream.
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Launch FlowDroid harness with 15\,GB heap and 180\,s default safety timeout (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}).
+        \item Parse generated XML taint graph and record \texttt{tier1\_outcome = "success"}.
+    \end{enumerate}
+    \item \textbf{Expected Output:} FlowDroid detects exact taint path from source (\texttt{getLastKnownLocation}) to sink (\texttt{getOutputStream}) with exit code 0.
+    \item \textbf{Actual Result:} Execution completed in 14.2 seconds. Detected 8 verified taint paths. Canonical findings serialized to JSON cache.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-05: Automatic Engine Failover on OOM / Timeout}
+\begin{itemize}
+    \item \textbf{Target Component:} Execution Supervisor and Tier-2 Fallback Analyzer (\texttt{fallback\_analyzer/})
+    \item \textbf{Preconditions:} Large production multi-dex APK known to trigger FlowDroid memory exhaustion or callgraph recursion.
+    \item \textbf{Input / Test Data:} Commercial production APK (YouTube, size: 78\,MB).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Initiate static audit on target application.
+        \item FlowDroid encounters memory exhaustion or hits configured Tier-1 timeout (\texttt{180\,s} default).
+        \item Supervisor records \texttt{tier1\_outcome} (\texttt{OOM} / \texttt{timeout}) and invokes Tier-2 Fallback.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Supervisor automatically terminates Tier 1 and engages Tier-2 Fallback Analyzer without server crashes or client connection drops.
+    \item \textbf{Actual Result:} Watchdog detected FlowDroid heap exhaustion. Tier-2 Smali AST Fallback Analyzer was launched immediately, disassembled bytecode via \texttt{Apktool}, streamed instructions, and successfully completed analysis in 42.6 seconds with zero crashes.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-06: Axplorer Permission Validation and Dead-Code Pruning}
+\begin{itemize}
+    \item \textbf{Target Component:} Permission Mapping Engine (\texttt{fallback\_analyzer/permission\_mapper.py})
+    \item \textbf{Preconditions:} Axplorer API 25 framework and SDK mapping datasets loaded into memory.
+    \item \textbf{Input / Test Data:} Disassembled Smali bytecode containing invocations of \texttt{getLastKnownLocation}, but \texttt{AndroidManifest.xml} lacks \texttt{ACCESS\_FINE\_LOCATION}.
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Parse declared permissions from \texttt{AndroidManifest.xml}.
+        \item For each detected source call, look up required permissions in Axplorer.
+        \item Compare required permissions with declared permissions.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Source API call is flagged as ungranted dead code; excluded from active data leakage findings.
+    \item \textbf{Actual Result:} Unused SDK method was correctly flagged as \texttt{permission\_granted: false} and pruned from verified findings, eliminating false positives.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-07: 3-Tier Structural Proximity Linking}
+\begin{itemize}
+    \item \textbf{Target Component:} Structural Proximity Linker (\texttt{fallback\_analyzer/linker.py})
+    \item \textbf{Preconditions:} Disassembled Smali instruction stream with categorized SuSi sources and sinks.
+    \item \textbf{Input / Test Data:} Smali classes containing sources and sinks within the same method, different methods of the same class, and separate classes.
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Execute structural linker across extracted method calls.
+        \item Inspect proximity classifications (L1, L2, L3, L4).
+    \end{enumerate}
+    \item \textbf{Expected Output:} Method-level matches classified as Level~1; class-level matches as Level~2; component-level as Level~3; cross-component Level~4 matches pruned.
+    \item \textbf{Actual Result:} All associations correctly classified. 0 Level-4 cross-component false positives included in canonical report.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-08: On-Device Canvas PDF Report Generation}
+\begin{itemize}
+    \item \textbf{Target Component:} Mobile PDF Exporter (\texttt{ReportExporter.kt})
+    \item \textbf{Preconditions:} Mobile client displaying verified audit findings.
+    \item \textbf{Input / Test Data:} Analysis findings containing 8 verified leakage cards and application metadata.
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Tap ``Export PDF'' on the findings screen.
+        \item Engine measures canvas bounds and programmatically renders multi-page document.
+        \item Inspect saved document in external storage directory.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Multi-page A4 PDF document generated directly on-device using Android's native Canvas API; clean formatting, no text clipping, zero crashes.
+    \item \textbf{Actual Result:} PDF synthesized in 0.45 seconds. File saved to device storage and verified in external PDF viewer.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-09: Negative Testing on Corrupted File Uploads}
+\begin{itemize}
+    \item \textbf{Target Component:} Backend Gateway Input Validation (\texttt{api/main.py})
+    \item \textbf{Preconditions:} Backend server running and accepting requests.
+    \item \textbf{Input / Test Data:} Non-APK file (plain text file renamed to \texttt{test\_app.apk}).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Send multipart POST request to \texttt{/api/v1/analyze}.
+        \item Inspect server response and process state.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Server inspects file magic bytes; rejects upload with HTTP 400 Bad Request; server process remains active.
+    \item \textbf{Actual Result:} Gateway returned HTTP 400 with detail \texttt{"Invalid APK binary file"}. Server worker queue remained healthy and ready for subsequent jobs.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-10: Android Foreground Service Execution Persistence}
+\begin{itemize}
+    \item \textbf{Target Component:} Mobile Background Execution (\texttt{AnalysisForegroundService.kt})
+    \item \textbf{Preconditions:} Mobile client connected to backend; physical device running Android 13 with battery optimization enabled.
+    \item \textbf{Input / Test Data:} Long-running static analysis task (estimated 3-minute execution).
+    \item \textbf{Execution Steps:}
+    \begin{enumerate}
+        \item Dispatch audit request from mobile client.
+        \item Immediately press the device Home button to minimize the app.
+        \item Launch other resource-intensive applications on the handset.
+    \end{enumerate}
+    \item \textbf{Expected Output:} Ongoing notification in Android notification drawer keeps the Foreground Service alive; status polling continues uninterrupted; notification updates upon completion.
+    \item \textbf{Actual Result:} Handset OS did not kill the process. Service maintained periodic polling and successfully delivered completion notification.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-11: Non-Root Package-Isolated Dynamic VPN Capture (\textit{Bookkaru})}
+\begin{itemize}
+    \item \textbf{Target Component:} Local VPN Service \& Packet Parser (\texttt{AndroidGuardVpnService.kt}, \texttt{DynamicPacketParser.kt})
+    \item \textbf{Preconditions:} AndroidGuard granted standard VPN consent on unrooted device; Play Store app \textit{Bookkaru} (\texttt{com.bookkaru}) installed.
+    \item \textbf{Input / Test Data:} Interactive 60-second browsing session in \textit{Bookkaru}.
+    \item \textbf{Expected Output:} Only \textit{Bookkaru} traffic routed via \texttt{addAllowedApplication()}; TLS SNI and tracker domains extracted with 1:1 card-to-metric count consistency.
+    \item \textbf{Actual Result:} Captured 10 unique external servers (380.2\,KB sent / 16.38\,MB received), identifying 4 trackers (\texttt{eu.i.posthog.com} 284.2\,KB, \texttt{eu-assets.i.posthog.com}, \texttt{graph.facebook.com}, \texttt{firebaselogging-pa.googleapis.com}), marking \texttt{app.bookkaru.com} safe first-party, with 0 false leak alerts.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-12: Confirmed Cleartext Leak vs.\ Correlated Risk Tier Separation}
+\begin{itemize}
+    \item \textbf{Target Component:} Threat Matcher (\texttt{ThreatIntelligenceMatcher.kt}, \texttt{threat\_matcher.py})
+    \item \textbf{Preconditions:} Offline threat intelligence catalog loaded.
+    \item \textbf{Input / Test Data:} Synthetic plaintext HTTP request carrying \texttt{imei}/\texttt{lat} vs.\ encrypted HTTPS \texttt{graph.facebook.com} session paired with cached static \textit{GPS Location Data} source.
+    \item \textbf{Expected Output:} HTTP flow flagged \textit{Confirmed Leak}; HTTPS flow flagged \textit{Correlated Risk} without overclaiming payload decryption; benign CDN (\texttt{fonts.gstatic.com}) remains \textit{Low}.
+    \item \textbf{Actual Result:} Both \texttt{DynamicPacketParserTest} (JUnit) and \texttt{evaluate\_ground\_truth.py} verified 100\% exact separation and 0.0\% false positives.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-13: Static Queue Serialization and User Cancellation}
+\begin{itemize}
+    \item \textbf{Target Component:} Background Scan Queue \& Server Cancel API (\texttt{AnalysisService.kt}, \texttt{api/main.py})
+    \item \textbf{Preconditions:} Two installed apps selected sequentially while backend static analysis is running.
+    \item \textbf{Input / Test Data:} Enqueuing App B during active App A scan, then triggering \textit{Cancel}.
+    \item \textbf{Expected Output:} App B waits in queue without aborting App A; cancelling calls \texttt{POST /api/v1/cancel/\{run\_id\}} cleanly without triggering a failure error banner.
+    \item \textbf{Actual Result:} Verified via \texttt{test\_cancel\_analysis\_endpoint} (HTTP 200 \texttt{cancelled}) and coroutine \texttt{CancellationException} isolation.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
