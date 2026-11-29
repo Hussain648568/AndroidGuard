@@ -539,7 +539,7 @@ object ReportExporter {
 
         // Final Page Footer
         canvas.drawLine(36f, 795f, 559f, 795f, linePaint)
-        canvas.drawText("AndroidGuard Automated FYP Security System — Page $pageNumber", 36f, 812f, subtitlePaint)
+        canvas.drawText("AndroidGuard Privacy Auditing Ecosystem — Page $pageNumber", 36f, 812f, subtitlePaint)
         pdfDocument.finishPage(page)
 
         val safeName = appName.replace("[^a-zA-Z0-9._-]".toRegex(), "_")

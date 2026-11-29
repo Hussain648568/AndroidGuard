@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -461,6 +462,22 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 },
                                 onShareDynamicText = { session ->
                                     ReportExporter.shareDynamicSessionText(context, session)
+                                },
+                                onDeleteDynamicAudit = { session ->
+                                    viewModel.deleteDynamicAudit(context, session)
+                                    Toast.makeText(context, "Removed ${session.appName} network audit", Toast.LENGTH_SHORT).show()
+                                },
+                                onClearDynamicHistory = {
+                                    viewModel.clearDynamicHistory(context)
+                                    Toast.makeText(context, "Cleared all Live Network Audits", Toast.LENGTH_SHORT).show()
+                                },
+                                onDeleteStaticAudit = { item ->
+                                    viewModel.deleteStaticAudit(context, item)
+                                    Toast.makeText(context, "Removed ${item.appName} static audit", Toast.LENGTH_SHORT).show()
+                                },
+                                onClearStaticHistory = {
+                                    viewModel.clearStaticHistory(context)
+                                    Toast.makeText(context, "Cleared all Static Analysis History", Toast.LENGTH_SHORT).show()
                                 }
                             )
                         }
@@ -989,11 +1006,15 @@ fun AnalysisHistoryScreen(
     pdfCacheVersion: Int = 0,
     onOpenReport: (AuditHistoryItem) -> Unit,
     onExportDynamicPdf: (DynamicAuditSessionSummary) -> Unit = {},
-    onShareDynamicText: (DynamicAuditSessionSummary) -> Unit = {}
+    onShareDynamicText: (DynamicAuditSessionSummary) -> Unit = {},
+    onDeleteDynamicAudit: (DynamicAuditSessionSummary) -> Unit = {},
+    onClearDynamicHistory: () -> Unit = {},
+    onDeleteStaticAudit: (AuditHistoryItem) -> Unit = {},
+    onClearStaticHistory: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var cachedPdfs by remember(pdfCacheVersion) { mutableStateOf(ReportExporter.listCachedPdfs(context)) }
-    if (history.isEmpty() && dynamicHistory.isEmpty()) {
+    if (history.isEmpty() && dynamicHistory.isEmpty() && cachedPdfs.isEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1049,17 +1070,17 @@ fun AnalysisHistoryScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                if (cachedPdfs.size > 1) {
+                                if (cachedPdfs.isNotEmpty()) {
                                     TextButton(
                                         onClick = {
                                             val deleted = ReportExporter.clearCachedPdfs(context)
                                             cachedPdfs = ReportExporter.listCachedPdfs(context)
-                                            Toast.makeText(context, "Deleted $deleted cached PDF(s)", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Cleared $deleted cached PDF(s)", Toast.LENGTH_SHORT).show()
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.height(26.dp)
                                     ) {
-                                        Text("Delete All", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                                        Text("Clear All", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
                                     }
                                 }
                             }
@@ -1082,16 +1103,20 @@ fun AnalysisHistoryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    TextButton(
+                                    IconButton(
                                         onClick = {
                                             ReportExporter.deleteCachedPdf(pdfFile)
                                             cachedPdfs = ReportExporter.listCachedPdfs(context)
                                             Toast.makeText(context, "Deleted $displayName PDF", Toast.LENGTH_SHORT).show()
                                         },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(26.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
-                                        Text("Delete", fontSize = 11.5.sp, color = Color(0xFFD32F2F))
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Delete $displayName PDF",
+                                            tint = Color(0xFFD32F2F),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1101,12 +1126,26 @@ fun AnalysisHistoryScreen(
             }
             if (dynamicHistory.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "Live Network Audits (${dynamicHistory.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Live Network Audits (${dynamicHistory.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = onClearDynamicHistory,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                        }
+                    }
                 }
                 itemsIndexed(dynamicHistory) { _, session ->
                     val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(session.timestampMs))
@@ -1201,6 +1240,17 @@ fun AnalysisHistoryScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Share", fontSize = 12.sp)
                                 }
+                                IconButton(
+                                    onClick = { onDeleteDynamicAudit(session) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete ${session.appName} audit",
+                                        tint = Color(0xFFD32F2F),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1209,12 +1259,26 @@ fun AnalysisHistoryScreen(
 
             if (history.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "Static Analysis History (${history.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Static Analysis History (${history.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = onClearStaticHistory,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                        }
+                    }
                 }
                 itemsIndexed(history) { _, item ->
                 val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(item.timestamp))
@@ -1274,6 +1338,18 @@ fun AnalysisHistoryScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text("View", fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = { onDeleteStaticAudit(item) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete ${item.appName} static report",
+                                tint = Color(0xFFD32F2F),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }

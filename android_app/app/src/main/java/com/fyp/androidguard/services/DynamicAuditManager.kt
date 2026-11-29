@@ -95,6 +95,19 @@ object DynamicAuditManager {
         }
     }
 
+    private val sourcePriorityOrder = listOf(
+        "Device Hardware ID (IMEI / SIM)",
+        "GPS Location Data",
+        "Contacts List",
+        "Device Account / Email Info",
+        "Advertising / Android ID",
+        "Wi-Fi / MAC Identifier",
+        "Camera / Microphone Input",
+        "Clipboard Text",
+        "Stored App Database / User Records",
+        "Device Files & Storage"
+    )
+
     fun registerStaticReport(packageName: String, report: AnalysisReport) {
         staticReportCache[packageName] = report
         val networkPrivacySources = report.findings.mapNotNull { finding ->
@@ -102,7 +115,10 @@ object DynamicAuditManager {
             val snkSig = finding.sink?.target_signature ?: finding.sink?.method ?: return@mapNotNull null
             if (!isNetworkSink(snkSig)) return@mapNotNull null
             describePlainPrivacySource(srcSig, finding.source?.category)
-        }.distinct()
+        }.distinct().sortedBy { label ->
+            val idx = sourcePriorityOrder.indexOf(label)
+            if (idx >= 0) idx else sourcePriorityOrder.size
+        }
 
         if (networkPrivacySources.isNotEmpty()) {
             staticSourcesCache[packageName] = networkPrivacySources
@@ -134,10 +150,31 @@ object DynamicAuditManager {
         _domainByteStats.value = emptyMap()
         firstPartyHints.clear()
 
-        // Derive basic domain hint from reverse DNS package name (e.g. com.example.app -> example.com)
-        val parts = packageName.lowercase().split(".")
-        if (parts.size >= 2 && parts[0] in listOf("com", "org", "net", "io")) {
+        // Derive first-party domain hints from package segments (e.g. com.yandex.yango -> yandex.com, yango.com, yango.tech)
+        val parts = packageName.lowercase().split(".").filter { it.isNotBlank() }
+        val topTlds = setOf("com", "org", "net", "io", "co", "pk", "ru", "tech", "app")
+        val genericTokens = setOf("app", "android", "mobile", "client", "free", "pro", "lite", "beta", "main", "ui", "sdk", "official")
+        if (parts.size >= 2 && parts[0] in topTlds) {
             firstPartyHints.add("${parts[1]}.${parts[0]}")
+        }
+        val extraBrandTokens = mutableSetOf<String>()
+        if (parts.size >= 3) {
+            val tail = parts.last()
+            if (tail.length >= 3 && tail !in genericTokens) {
+                extraBrandTokens.add(tail)
+            }
+        }
+        val appSlug = appName.lowercase().replace("[^a-z0-9]".toRegex(), "")
+        if (appSlug.length >= 4 && appSlug !in genericTokens) {
+            extraBrandTokens.add(appSlug)
+        }
+        for (brand in extraBrandTokens) {
+            for (tld in listOf("com", "tech", "io", "net", "app", "org")) {
+                val candidate = "$brand.$tld"
+                if (!firstPartyHints.contains(candidate)) {
+                    firstPartyHints.add(candidate)
+                }
+            }
         }
         _isMonitoring.value = true
     }

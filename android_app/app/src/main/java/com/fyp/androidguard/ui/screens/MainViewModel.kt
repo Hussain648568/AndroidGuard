@@ -140,6 +140,34 @@ class MainViewModel : ViewModel() {
         }
     }
 
+    fun deleteStaticAudit(context: Context, item: AuditHistoryItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            AuditHistoryManager.deleteAudit(context, item)
+            _history.value = AuditHistoryManager.getHistory(context)
+        }
+    }
+
+    fun clearStaticHistory(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            AuditHistoryManager.clearStaticHistory(context)
+            _history.value = emptyList()
+        }
+    }
+
+    fun deleteDynamicAudit(context: Context, session: DynamicAuditSessionSummary) {
+        viewModelScope.launch(Dispatchers.IO) {
+            AuditHistoryManager.deleteDynamicSession(context, session)
+            _dynamicHistory.value = AuditHistoryManager.getDynamicSessions(context)
+        }
+    }
+
+    fun clearDynamicHistory(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            AuditHistoryManager.clearDynamicHistory(context)
+            _dynamicHistory.value = emptyList()
+        }
+    }
+
     fun loadInstalledApps(context: Context) {
         loadHistory(context)
         if (cachedAppList.isNotEmpty()) {

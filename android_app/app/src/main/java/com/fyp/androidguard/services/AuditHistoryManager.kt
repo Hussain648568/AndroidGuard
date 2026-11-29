@@ -51,6 +51,36 @@ object AuditHistoryManager {
         prefs.edit().remove(KEY_HISTORY).remove(KEY_DYNAMIC_HISTORY).apply()
     }
 
+    fun deleteAudit(context: Context, item: AuditHistoryItem) {
+        val current = getHistory(context).toMutableList()
+        current.removeAll {
+            it.packageName == item.packageName &&
+                it.sha256 == item.sha256 &&
+                it.timestamp == item.timestamp
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_HISTORY, gson.toJson(current)).apply()
+    }
+
+    fun clearStaticHistory(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
+    fun deleteDynamicSession(context: Context, session: DynamicAuditSessionSummary) {
+        val current = getDynamicSessions(context).toMutableList()
+        current.removeAll {
+            it.packageName == session.packageName && it.timestampMs == session.timestampMs
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_DYNAMIC_HISTORY, gson.toJson(current)).apply()
+    }
+
+    fun clearDynamicHistory(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_DYNAMIC_HISTORY).apply()
+    }
+
     fun getDynamicSessions(context: Context): List<DynamicAuditSessionSummary> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_DYNAMIC_HISTORY, null) ?: return emptyList()

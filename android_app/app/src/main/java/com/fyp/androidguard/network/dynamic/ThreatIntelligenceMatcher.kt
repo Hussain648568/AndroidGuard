@@ -179,8 +179,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             )
         }
 
-        // 5. First-Party App Backend
-        if (domain != null) {
+        // 5. First-Party App Backend (allow explicit telemetry/tracker subdomains to fall through to tracker rules)
+        if (domain != null && !isExplicitTrackerSubdomain(domain)) {
             for (fp in firstPartyDomains) {
                 val cleanFp = fp.lowercase()
                 if (domain == cleanFp || domain.endsWith(".$cleanFp")) {
@@ -232,8 +232,9 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
 
                 val displayCategory = if (isBenignContentCategory(meta.category)) "Telemetry / Analytics" else meta.category
                 val isVerified = staticTaintSources.isNotEmpty()
+                val sourceSummary = staticTaintSources.take(2).joinToString(", ")
                 val reasonText = if (isVerified) {
-                    "Correlated risk: App code accesses ${staticTaintSources.first()} toward a network sink and contacted ${meta.entity} ($displayCategory)."
+                    "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
                 } else {
                     "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
                 }
@@ -247,15 +248,16 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     entity = meta.entity,
                     reason = reasonText,
                     isVerifiedExfiltration = isVerified,
-                    correlatedStaticSource = staticTaintSources.firstOrNull()
+                    correlatedStaticSource = if (sourceSummary.isNotEmpty()) sourceSummary else null
                 )
             }
 
             val epMatch = matchSetSuffix(domain, easyprivacySet)
             if (epMatch != null) {
                 val isVerified = staticTaintSources.isNotEmpty()
+                val sourceSummary = staticTaintSources.take(2).joinToString(", ")
                 val reasonText = if (isVerified) {
-                    "Correlated risk: App code accesses ${staticTaintSources.first()} and contacted tracking service ($epMatch)."
+                    "Correlated risk: App code accesses $sourceSummary and contacted tracking service ($epMatch)."
                 } else {
                     "Contacts known tracking/telemetry domain ($epMatch)."
                 }
@@ -269,13 +271,14 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     entity = "Tracking Network",
                     reason = reasonText,
                     isVerifiedExfiltration = isVerified,
-                    correlatedStaticSource = staticTaintSources.firstOrNull()
+                    correlatedStaticSource = if (sourceSummary.isNotEmpty()) sourceSummary else null
                 )
             }
         }
 
         // 7. Unclassified Third Party (Promote as correlated risk only when real privacy-to-network taint exists)
         if (domain != null && staticTaintSources.isNotEmpty()) {
+            val sourceSummary = staticTaintSources.take(2).joinToString(", ")
             return DynamicAuditResult(
                 packet = packet,
                 classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
@@ -283,9 +286,9 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 domain = domain,
                 category = "External Server + Privacy Path",
                 entity = "External Server",
-                reason = "Correlated risk: App code accesses ${staticTaintSources.first()} and connects to an external server.",
+                reason = "Correlated risk: App code accesses $sourceSummary and connects to an external server.",
                 isVerifiedExfiltration = true,
-                correlatedStaticSource = staticTaintSources.first()
+                correlatedStaticSource = sourceSummary
             )
         }
 
@@ -309,6 +312,20 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             return "Abnormally long DNS query (${domain.length} chars, max label $maxLabel chars) indicative of DNS tunneling."
         }
         return null
+    }
+
+    private fun isExplicitTrackerSubdomain(domain: String): Boolean {
+        val labels = domain.lowercase().split(".")
+        if (labels.size < 3) return easyprivacySet.contains(domain)
+        val subLabels = labels.dropLast(2)
+        val trackerLabels = setOf(
+            "appmetrica", "telemetry", "metrics", "analytics", "crashlytics",
+            "clck", "mc", "ads", "adservice", "pixel", "tracking", "tracker", "stats"
+        )
+        if (subLabels.any { label -> trackerLabels.any { kw -> label == kw || label.contains("analytics") || label.contains("telemetry") || label.contains("appmetrica") } }) {
+            return true
+        }
+        return easyprivacySet.contains(domain)
     }
 
     private fun matchSetSuffix(domain: String, catalog: Set<String>): String? {

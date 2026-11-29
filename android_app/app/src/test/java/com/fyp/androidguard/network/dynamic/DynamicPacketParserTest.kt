@@ -314,4 +314,38 @@ class DynamicPacketParserTest {
         assertEquals(DynamicThreatLevel.LOW, resFont.threatLevel)
         assertFalse(resFont.isVerifiedExfiltration)
     }
+
+    @Test
+    fun testMultiSegmentFirstPartyAndTelemetrySubdomainHandling() {
+        val matcher = ThreatIntelligenceMatcher()
+        DynamicAuditManager.startSession("com.yandex.yango", "Yango")
+        val hints = DynamicAuditManager.getFirstPartyHints()
+        assertTrue(hints.contains("yandex.com"))
+        assertTrue(hints.contains("yango.com"))
+        assertTrue(hints.contains("yango.tech"))
+
+        val firstPartyPacket = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.2",
+            dstIp = "93.158.134.11",
+            srcPort = 42000,
+            dstPort = 443,
+            rawLength = 120,
+            payloadLength = 80,
+            domain = "mobileproxy.yango.com",
+            sni = "mobileproxy.yango.com"
+        )
+        val resFirstParty = matcher.evaluatePacket(firstPartyPacket, firstPartyDomains = hints, staticTaintSources = listOf("GPS Location Data"))
+        assertEquals(DynamicThreatClassification.FIRST_PARTY, resFirstParty.classification)
+        assertEquals(DynamicThreatLevel.BENIGN, resFirstParty.threatLevel)
+
+        // Explicit telemetry subdomain on a first-party domain must not be silenced if matched by tracker intelligence
+        val telemetrySubPacket = firstPartyPacket.copy(
+            domain = "telemetry.yango.com",
+            sni = "telemetry.yango.com"
+        )
+        val resTelemetry = matcher.evaluatePacket(telemetrySubPacket, firstPartyDomains = hints)
+        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resTelemetry.classification)
+        DynamicAuditManager.stopSession()
+    }
 }
