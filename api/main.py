@@ -3,6 +3,7 @@ import uuid
 import asyncio
 import subprocess
 import hashlib
+import threading
 from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 import json
@@ -19,8 +20,55 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-# Status store (in-memory)
+# Status store (in-memory) & active subprocess/concurrency tracking
 analysis_jobs = {}
+active_processes = {}
+cancelled_jobs = set()
+in_progress_sha256 = {}
+analysis_semaphore = threading.Semaphore(1)
+state_lock = threading.Lock()
+
+
+def _kill_process_tree(proc: subprocess.Popen):
+    if proc is None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _run_cancellable_subprocess(run_id: str, cmd: list, timeout: int, cwd: str = None):
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+    )
+    active_processes[run_id] = proc
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        try:
+            proc.communicate(timeout=3)
+        except Exception:
+            pass
+        raise
+    finally:
+        active_processes.pop(run_id, None)
 
 def calculate_sha256(file_path: Path) -> str:
     hasher = hashlib.sha256()
@@ -111,105 +159,146 @@ def parse_flowdroid_xml(xml_path: Path, apk_path: str) -> dict:
 def run_analysis(run_id: str, apk_path: str, sha256: str):
     out_json = REPORTS_DIR / f"{run_id}_report.json"
     cache_json = CACHE_DIR / f"{sha256}.json"
-    
-    # 1. Primary Engine: FlowDroid
+    flowdroid_timeout = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
+
+    if run_id in cancelled_jobs:
+        with state_lock:
+            if in_progress_sha256.get(sha256) == run_id:
+                in_progress_sha256.pop(sha256, None)
+        return
+
     analysis_jobs[run_id] = {
-        "status": "running",
-        "stage": "Running Primary Engine: FlowDroid Precision Analysis (up to 30 mins)...",
+        "status": "queued",
+        "stage": "Waiting in single-tenant server analysis queue...",
         "sha256": sha256
     }
-    flowdroid_jar = BASE_DIR / "FlowDroid-2.15.1" / "soot-infoflow-cmd" / "target" / "soot-infoflow-cmd-jar-with-dependencies.jar"
-    platforms_dir = "C:/Users/musab/AppData/Local/Android/Sdk/platforms"
-    sinks_file = BASE_DIR / "datasets" / "SourcesAndSinks.txt"
-    out_xml = REPORTS_DIR / f"{run_id}_flowdroid.xml"
-    
-    flowdroid_cmd = [
-        "java", "-Xmx15g", "-jar", str(flowdroid_jar),
-        "-a", apk_path,
-        "-p", platforms_dir,
-        "-s", str(sinks_file),
-        "-o", str(out_xml)
-    ]
-    
-    print(f"[*] Starting FlowDroid precision analysis for job {run_id}...")
-    try:
-        # Run FlowDroid with 30 minute timeout (1800 seconds)
-        process = subprocess.run(flowdroid_cmd, capture_output=True, text=True, timeout=1800)
-        if process.returncode == 0 and out_xml.exists() and out_xml.stat().st_size > 0:
-            print(f"[+] FlowDroid completed successfully for job {run_id}!")
-            report_data = parse_flowdroid_xml(out_xml, apk_path)
-            report_data["sha256"] = sha256
-            
-            with open(out_json, "w", encoding="utf-8") as f:
-                json.dump(report_data, f, indent=2)
-            with open(cache_json, "w", encoding="utf-8") as f:
-                json.dump(report_data, f, indent=2)
-                
+
+    with analysis_semaphore:
+        try:
+            if run_id in cancelled_jobs:
+                return
+
+            # 1. Primary Engine: FlowDroid
             analysis_jobs[run_id] = {
-                "status": "success",
-                "engine": "FlowDroid",
-                "stage": "FlowDroid Completed Successfully",
-                "sha256": sha256,
-                "report_path": str(out_json)
+                "status": "running",
+                "stage": "Running Primary Engine: FlowDroid Precision Analysis...",
+                "sha256": sha256
             }
-            return
-        else:
-            err_reason = f"code {process.returncode}" if process.returncode != 0 else "empty/missing XML output"
-            print(f"[-] FlowDroid failed for job {run_id} ({err_reason}).")
-            if process.stderr:
-                print(f"    FlowDroid stderr: {process.stderr[:300]}")
-            analysis_jobs[run_id]["stage"] = f"FlowDroid failed ({err_reason}). Switching to Fallback Analyzer..."
-    except subprocess.TimeoutExpired:
-        print(f"[-] FlowDroid timed out (30m) for job {run_id}.")
-        analysis_jobs[run_id]["stage"] = "FlowDroid timed out (30m). Switching to Fallback Analyzer..."
-    except Exception as e:
-        print(f"[-] FlowDroid exception for job {run_id}: {e}")
-        analysis_jobs[run_id]["stage"] = f"FlowDroid error ({e}). Switching to Fallback Analyzer..."
-        
-    # 2. Secondary Engine: Fallback Heuristic Analyzer (Only runs if FlowDroid failed above)
-    analysis_jobs[run_id]["stage"] = "Running Fallback Analyzer (Multi-threaded Smali AST Engine)..."
-    print(f"[*] Engaging Fallback Analyzer for job {run_id}...")
-    fallback_cmd = [
-        "python", "-m", "fallback_analyzer.cli",
-        apk_path,
-        "--out", str(out_json),
-        "--workers", "4"
-    ]
-    
-    try:
-        process = subprocess.run(fallback_cmd, capture_output=True, text=True, cwd=str(BASE_DIR), timeout=1800)
-        if process.returncode == 0 and out_json.exists():
-            # Load Fallback JSON and augment with risk assessment and sha256
+            flowdroid_jar = BASE_DIR / "FlowDroid-2.15.1" / "soot-infoflow-cmd" / "target" / "soot-infoflow-cmd-jar-with-dependencies.jar"
+            platforms_dir = "C:/Users/musab/AppData/Local/Android/Sdk/platforms"
+            sinks_file = BASE_DIR / "datasets" / "SourcesAndSinks.txt"
+            out_xml = REPORTS_DIR / f"{run_id}_flowdroid.xml"
+
+            flowdroid_cmd = [
+                "java", "-Xmx15g", "-jar", str(flowdroid_jar),
+                "-a", apk_path,
+                "-p", platforms_dir,
+                "-s", str(sinks_file),
+                "-o", str(out_xml)
+            ]
+
+            print(f"[*] Starting FlowDroid precision analysis for job {run_id}...")
             try:
-                with open(out_json, "r", encoding="utf-8") as f:
-                    report_data = json.load(f)
-                leaks_count = report_data.get("definitive_leaks_count", 0)
-                findings = report_data.get("findings", [])
-                report_data["engine"] = "Fallback"
-                report_data["sha256"] = sha256
-                report_data["risk_assessment"] = compute_risk_assessment(leaks_count, findings)
-                
-                with open(out_json, "w", encoding="utf-8") as f:
-                    json.dump(report_data, f, indent=2)
-                with open(cache_json, "w", encoding="utf-8") as f:
-                    json.dump(report_data, f, indent=2)
-            except Exception:
-                pass
-                
-            analysis_jobs[run_id] = {
-                "status": "success",
-                "engine": "Fallback",
-                "stage": "Fallback Analyzer Completed Successfully",
-                "sha256": sha256,
-                "report_path": str(out_json)
-            }
-        else:
-            err_msg = process.stderr.strip() if process.stderr else f"Fallback analyzer exited with code {process.returncode}."
-            analysis_jobs[run_id] = {"status": "failed", "error": err_msg}
-    except subprocess.TimeoutExpired:
-        analysis_jobs[run_id] = {"status": "failed", "error": "Fallback Analyzer timed out (30m limit reached)."}
-    except Exception as e:
-        analysis_jobs[run_id] = {"status": "failed", "error": str(e)}
+                process = _run_cancellable_subprocess(run_id, flowdroid_cmd, timeout=flowdroid_timeout)
+                if run_id in cancelled_jobs:
+                    print(f"[!] Job {run_id} cancelled during FlowDroid.")
+                    return
+                if process.returncode == 0 and out_xml.exists() and out_xml.stat().st_size > 0:
+                    print(f"[+] FlowDroid completed successfully for job {run_id}!")
+                    report_data = parse_flowdroid_xml(out_xml, apk_path)
+                    report_data["sha256"] = sha256
+
+                    with open(out_json, "w", encoding="utf-8") as f:
+                        json.dump(report_data, f, indent=2)
+                    with open(cache_json, "w", encoding="utf-8") as f:
+                        json.dump(report_data, f, indent=2)
+
+                    analysis_jobs[run_id] = {
+                        "status": "success",
+                        "engine": "FlowDroid",
+                        "stage": "FlowDroid Completed Successfully",
+                        "sha256": sha256,
+                        "report_path": str(out_json)
+                    }
+                    return
+                else:
+                    err_reason = f"code {process.returncode}" if process.returncode != 0 else "empty/missing XML output"
+                    print(f"[-] FlowDroid failed for job {run_id} ({err_reason}).")
+                    if process.stderr:
+                        print(f"    FlowDroid stderr: {process.stderr[:300]}")
+                    analysis_jobs[run_id]["stage"] = f"FlowDroid failed ({err_reason}). Switching to Fallback Analyzer..."
+            except subprocess.TimeoutExpired:
+                print(f"[-] FlowDroid timed out ({flowdroid_timeout}s) for job {run_id}.")
+                analysis_jobs[run_id]["stage"] = "FlowDroid timed out. Switching to Fallback Analyzer..."
+            except Exception as e:
+                print(f"[-] FlowDroid exception for job {run_id}: {e}")
+                analysis_jobs[run_id]["stage"] = f"FlowDroid error ({e}). Switching to Fallback Analyzer..."
+
+            if run_id in cancelled_jobs:
+                return
+
+            # 2. Secondary Engine: Fallback Analyzer (Only runs if FlowDroid failed above)
+            analysis_jobs[run_id]["stage"] = "Running Fallback Analyzer (Multi-threaded Smali AST Engine)..."
+            print(f"[*] Engaging Fallback Analyzer for job {run_id}...")
+            fallback_cmd = [
+                "python", "-m", "fallback_analyzer.cli",
+                apk_path,
+                "--out", str(out_json),
+                "--workers", "4"
+            ]
+
+            try:
+                process = _run_cancellable_subprocess(run_id, fallback_cmd, timeout=1800, cwd=str(BASE_DIR))
+                if run_id in cancelled_jobs:
+                    print(f"[!] Job {run_id} cancelled during Fallback Analyzer.")
+                    return
+                if process.returncode == 0 and out_json.exists():
+                    try:
+                        with open(out_json, "r", encoding="utf-8") as f:
+                            report_data = json.load(f)
+                        leaks_count = report_data.get("definitive_leaks_count", 0)
+                        findings = report_data.get("findings", [])
+                        report_data["engine"] = "Fallback"
+                        report_data["sha256"] = sha256
+                        report_data["risk_assessment"] = compute_risk_assessment(leaks_count, findings)
+
+                        with open(out_json, "w", encoding="utf-8") as f:
+                            json.dump(report_data, f, indent=2)
+                        with open(cache_json, "w", encoding="utf-8") as f:
+                            json.dump(report_data, f, indent=2)
+                    except Exception:
+                        leaks_count = 0
+
+                    print(f"[+] Fallback Analyzer completed successfully for job {run_id} ({leaks_count} findings).")
+                    analysis_jobs[run_id] = {
+                        "status": "success",
+                        "engine": "Fallback",
+                        "stage": "Fallback Analyzer Completed Successfully",
+                        "sha256": sha256,
+                        "report_path": str(out_json)
+                    }
+                else:
+                    raw_err_lines = [
+                        ln for ln in (process.stderr or "").splitlines()
+                        if "Malformed SuSi line skipped" not in ln
+                        and "Line has no _SOURCE_ or _SINK_ marker" not in ln
+                        and ln.strip()
+                    ]
+                    err_tail = "\n".join(raw_err_lines[-15:]).strip()
+                    if not err_tail:
+                        raw_out_lines = [ln for ln in (process.stdout or "").splitlines() if ln.strip()]
+                        err_tail = "\n".join(raw_out_lines[-10:]).strip()
+                    err_msg = err_tail[-600:] if err_tail else f"Fallback analyzer exited with code {process.returncode}."
+                    print(f"[-] Fallback Analyzer failed for job {run_id}: {err_msg}")
+                    analysis_jobs[run_id] = {"status": "failed", "error": err_msg}
+            except subprocess.TimeoutExpired:
+                analysis_jobs[run_id] = {"status": "failed", "error": "Fallback Analyzer timed out (30m limit reached)."}
+            except Exception as e:
+                analysis_jobs[run_id] = {"status": "failed", "error": str(e)}
+        finally:
+            with state_lock:
+                if in_progress_sha256.get(sha256) == run_id:
+                    in_progress_sha256.pop(sha256, None)
 
 
 @app.get("/api/v1/cache/check/{sha256}")
@@ -285,7 +374,23 @@ async def analyze_apk(background_tasks: BackgroundTasks, file: UploadFile = File
         except Exception:
             pass
             
-    # Cache Miss -> Queue background execution
+    # Prevent duplicate simultaneous runs of the exact same APK SHA-256
+    with state_lock:
+        existing_run_id = in_progress_sha256.get(sha256)
+        if existing_run_id and existing_run_id not in cancelled_jobs:
+            try:
+                apk_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            print(f"[*] Deduplicated duplicate upload for sha256 {sha256[:12]}... -> attached to {existing_run_id}")
+            return {
+                "run_id": existing_run_id,
+                "cached": False,
+                "message": "Already analyzing this APK — attached to active scan."
+            }
+        in_progress_sha256[sha256] = run_id
+
+    # Cache Miss -> Queue single-tenant background execution
     analysis_jobs[run_id] = {"status": "queued", "sha256": sha256}
     background_tasks.add_task(run_analysis, run_id, str(apk_path), sha256)
     
@@ -294,12 +399,24 @@ async def analyze_apk(background_tasks: BackgroundTasks, file: UploadFile = File
 @app.get("/api/v1/status/{run_id}")
 def get_status(run_id: str):
     if run_id not in analysis_jobs:
+        report_file = REPORTS_DIR / f"{run_id}_report.json"
+        if report_file.exists():
+            return {
+                "status": "success",
+                "engine": "Recovered",
+                "stage": "Report ready on server",
+                "report_path": str(report_file)
+            }
         raise HTTPException(status_code=404, detail="Run ID not found")
     return analysis_jobs[run_id]
 
 @app.get("/api/v1/report/{run_id}")
 def get_report(run_id: str):
     if run_id not in analysis_jobs:
+        report_file = REPORTS_DIR / f"{run_id}_report.json"
+        if report_file.exists():
+            with open(report_file, "r", encoding="utf-8") as f:
+                return json.load(f)
         raise HTTPException(status_code=404, detail="Run ID not found")
     
     job = analysis_jobs[run_id]
@@ -312,3 +429,21 @@ def get_report(run_id: str):
         
     with open(report_path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+@app.post("/api/v1/cancel/{run_id}")
+def cancel_analysis(run_id: str):
+    cancelled_jobs.add(run_id)
+    with state_lock:
+        for digest, active_id in list(in_progress_sha256.items()):
+            if active_id == run_id:
+                in_progress_sha256.pop(digest, None)
+    proc = active_processes.get(run_id)
+    if proc is not None:
+        _kill_process_tree(proc)
+    if run_id in analysis_jobs:
+        analysis_jobs[run_id] = {
+            "status": "cancelled",
+            "stage": "Analysis cancelled by user"
+        }
+    return {"run_id": run_id, "status": "cancelled"}

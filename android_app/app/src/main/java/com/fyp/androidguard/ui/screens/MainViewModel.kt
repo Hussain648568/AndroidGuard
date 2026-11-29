@@ -48,6 +48,7 @@ class MainViewModel : ViewModel() {
     val uiState: StateFlow<UiState> = _uiState
 
     val activeJob: StateFlow<ActiveAnalysisJob?> = AnalysisStateManager.activeJob
+    val queuedJobs: StateFlow<List<ActiveAnalysisJob>> = AnalysisStateManager.queuedJobs
 
     private val _history = MutableStateFlow<List<AuditHistoryItem>>(emptyList())
     val history: StateFlow<List<AuditHistoryItem>> = _history
@@ -193,6 +194,35 @@ class MainViewModel : ViewModel() {
         if (cachedAppList.isNotEmpty()) {
             _uiState.value = UiState.AppList(cachedAppList)
         }
+    }
+
+    fun cancelCurrentAnalysis(context: Context) {
+        AnalysisService.cancelCurrent(context)
+    }
+
+    fun removeQueuedAnalysis(context: Context, packageName: String) {
+        AnalysisService.removeFromQueue(context, packageName)
+    }
+
+    fun cancelAllAnalyses(context: Context) {
+        AnalysisService.cancelAll(context)
+    }
+
+    fun resumePendingScanIfAny(context: Context) {
+        if (AnalysisStateManager.activeJob.value != null) return
+        val pending = AuditHistoryManager.getPendingScan(context) ?: return
+        val ageMs = System.currentTimeMillis() - pending.startedAtMs
+        if (ageMs > 2 * 60 * 60 * 1000L) {
+            AuditHistoryManager.clearPendingScan(context)
+            return
+        }
+        AnalysisService.resumeAnalysis(
+            context = context,
+            appName = pending.appName,
+            packageName = pending.packageName,
+            runId = pending.runId,
+            sha256 = pending.sha256
+        )
     }
 
     fun resetToAppList() {

@@ -15,6 +15,9 @@ object AnalysisStateManager {
     private val _activeJob = MutableStateFlow<ActiveAnalysisJob?>(null)
     val activeJob: StateFlow<ActiveAnalysisJob?> = _activeJob
 
+    private val _queuedJobs = MutableStateFlow<List<ActiveAnalysisJob>>(emptyList())
+    val queuedJobs: StateFlow<List<ActiveAnalysisJob>> = _queuedJobs
+
     private val _latestResult = MutableStateFlow<UiState.Result?>(null)
     val latestResult: StateFlow<UiState.Result?> = _latestResult
 
@@ -23,6 +26,10 @@ object AnalysisStateManager {
 
     fun setJob(job: ActiveAnalysisJob?) {
         _activeJob.value = job
+    }
+
+    fun setQueuedJobs(jobs: List<ActiveAnalysisJob>) {
+        _queuedJobs.value = jobs
     }
 
     fun updateStage(stage: String) {

@@ -23,4 +23,7 @@ interface ApiService {
 
     @GET("/api/v1/report/{run_id}")
     suspend fun getReport(@Path("run_id") runId: String): ResponseBody
+
+    @POST("/api/v1/cancel/{run_id}")
+    suspend fun cancelAnalysis(@Path("run_id") runId: String): ResponseBody
 }

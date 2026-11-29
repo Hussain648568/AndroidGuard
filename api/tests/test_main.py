@@ -50,3 +50,12 @@ def test_cache_miss_and_check():
     assert res.status_code == 200
     assert res.json()["cached"] is False
 
+
+def test_cancel_analysis_endpoint():
+    res = client.post("/api/v1/cancel/sample-run-id-123")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["run_id"] == "sample-run-id-123"
+    assert data["status"] == "cancelled"
+
+

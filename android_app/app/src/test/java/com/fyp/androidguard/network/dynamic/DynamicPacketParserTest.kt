@@ -256,4 +256,62 @@ class DynamicPacketParserTest {
         // Highest threat (CRITICAL) sorts first
         assertEquals("exfil.webhook.site", summary?.flows?.first()?.domain)
     }
+
+    @Test
+    fun testConfirmedVsCorrelatedAndBenignCdnZeroFalsePositives() {
+        val matcher = ThreatIntelligenceMatcher()
+
+        // 1. Plaintext HTTP PII -> Confirmed cleartext leak
+        val httpLeak = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.2",
+            dstIp = "203.0.113.10",
+            srcPort = 41000,
+            dstPort = 80,
+            rawLength = 220,
+            payloadLength = 180,
+            domain = "collect.test-http.com",
+            httpHost = "collect.test-http.com",
+            isPlaintextHttp = true,
+            detectedPii = listOf("imei", "lat")
+        )
+        val resHttp = matcher.evaluatePacket(httpLeak)
+        assertEquals(DynamicThreatClassification.PLAINTEXT_PII, resHttp.classification)
+        assertEquals(DynamicThreatLevel.HIGH, resHttp.threatLevel)
+        assertTrue(resHttp.isVerifiedExfiltration)
+
+        // 2. HTTPS Tracker + static source -> Correlated risk with clear explanation
+        val trackerHttps = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.2",
+            dstIp = "142.250.1.5",
+            srcPort = 41001,
+            dstPort = 443,
+            rawLength = 140,
+            payloadLength = 100,
+            domain = "graph.facebook.com",
+            sni = "graph.facebook.com"
+        )
+        val resCorr = matcher.evaluatePacket(trackerHttps, staticTaintSources = listOf("GPS Location Data"))
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, resCorr.classification)
+        assertEquals(DynamicThreatLevel.HIGH, resCorr.threatLevel)
+        assertTrue(resCorr.isVerifiedExfiltration)
+        assertTrue(resCorr.reason.contains("Correlated risk"))
+
+        // 3. Benign font CDN even when static file taint exists -> Zero false positive
+        val fontCdn = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.2",
+            dstIp = "142.250.1.9",
+            srcPort = 41002,
+            dstPort = 443,
+            rawLength = 130,
+            payloadLength = 90,
+            domain = "fonts.gstatic.com",
+            sni = "fonts.gstatic.com"
+        )
+        val resFont = matcher.evaluatePacket(fontCdn, staticTaintSources = listOf("Device Files & Storage"))
+        assertEquals(DynamicThreatLevel.LOW, resFont.threatLevel)
+        assertFalse(resFont.isVerifiedExfiltration)
+    }
 }

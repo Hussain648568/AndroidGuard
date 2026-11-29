@@ -398,13 +398,14 @@ private fun DynamicEventCard(
                     }
 
                     if (event.isVerifiedExfiltration) {
+                        val isConfirmedCleartext = event.classification == DynamicThreatClassification.PLAINTEXT_PII
                         Spacer(modifier = Modifier.width(5.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFB71C1C)
+                            color = if (isConfirmedCleartext) Color(0xFFB71C1C) else Color(0xFFD84315)
                         ) {
                             Text(
-                                text = "VERIFIED LEAK",
+                                text = if (isConfirmedCleartext) "CONFIRMED LEAK" else "CORRELATED RISK",
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,

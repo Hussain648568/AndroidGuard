@@ -58,25 +58,61 @@ object ReportExporter {
         }
     }
 
+    fun listCachedPdfs(context: Context): List<File> {
+        val files = context.cacheDir.listFiles { _, name ->
+            name.startsWith("AndroidGuard_") && name.endsWith("_Dossier.pdf")
+        } ?: return emptyList()
+        return files.sortedByDescending { it.lastModified() }
+    }
+
+    fun getCachedPdfCount(context: Context): Int = listCachedPdfs(context).size
+
+    fun deleteCachedPdf(file: File): Boolean {
+        return try {
+            file.exists() && file.delete()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearCachedPdfs(context: Context): Int {
+        var deleted = 0
+        for (file in listCachedPdfs(context)) {
+            if (file.delete()) deleted++
+        }
+        return deleted
+    }
+
+    private fun riskTagForFlow(flow: DynamicFlowSummary): String {
+        return when {
+            flow.classification == DynamicThreatClassification.PLAINTEXT_PII.name -> " [CONFIRMED LEAK]"
+            flow.isVerifiedExfiltration -> " [CORRELATED RISK]"
+            else -> ""
+        }
+    }
+
     private fun buildPlainVerdict(
         appName: String,
         endpointCount: Int,
         trackerCount: Int,
         criticalCount: Int,
-        verifiedCount: Int,
+        confirmedCount: Int,
+        correlatedCount: Int,
         hasStaticCorrelation: Boolean
     ): String {
         return when {
-            verifiedCount > 0 ->
-                "High Privacy Risk: $appName made $verifiedCount confirmed/likely sensitive connection(s) where device or user data paths match external servers, alongside $trackerCount ad/tracking network(s)."
+            confirmedCount > 0 ->
+                "Confirmed Privacy Leak: $appName transmitted sensitive personal/device data over unencrypted HTTP ($confirmedCount confirmed leak(s)), alongside $trackerCount ad/tracking network(s)."
+            correlatedCount > 0 ->
+                "Correlated Privacy Risk: $appName has static privacy-to-network code paths AND contacted $correlatedCount tracker or external server(s) at runtime (encrypted HTTPS payloads not decrypted)."
             criticalCount > 0 ->
                 "Suspicious Network Activity: $appName contacted $criticalCount high-risk or unrecognized server(s) out of $endpointCount external endpoint(s), plus $trackerCount tracker(s)."
             trackerCount > 0 ->
-                "Advertising & Analytics Detected: $appName connected to $trackerCount tracking/ad network(s) across $endpointCount total server(s). No confirmed personal data leaks were observed."
+                "Advertising & Analytics Detected: $appName connected to $trackerCount tracking/ad network(s) across $endpointCount total server(s). No confirmed cleartext PII leaks or correlated code risks were observed."
             else ->
                 "Good Privacy Posture: $appName only communicated with $endpointCount normal app or content delivery server(s), with 0 tracking networks or high-risk connections observed."
-        } + if (hasStaticCorrelation && verifiedCount == 0) {
-            " Cross-checked against static code scan (no sensitive paths triggered live network alerts)."
+        } + if (hasStaticCorrelation && confirmedCount == 0 && correlatedCount == 0) {
+            " Cross-checked against static code scan (no privacy-to-network paths correlated with runtime traffic)."
         } else {
             ""
         }
@@ -125,23 +161,24 @@ object ReportExporter {
         val uniqueCount = session.flows.size
         val trackerCount = session.flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name }
         val criticalCount = session.flows.count { it.threatLevel == "CRITICAL" || it.threatLevel == "HIGH" }
-        val verifiedCount = session.flows.count { it.isVerifiedExfiltration }
+        val confirmedCount = session.flows.count { it.classification == DynamicThreatClassification.PLAINTEXT_PII.name }
+        val correlatedCount = session.flows.count { it.isVerifiedExfiltration && it.classification != DynamicThreatClassification.PLAINTEXT_PII.name }
 
         val sb = StringBuilder()
         sb.appendLine("ANDROIDGUARD PRIVACY AUDIT SUMMARY")
         sb.appendLine("=========================================")
         sb.appendLine("Application: ${session.appName} (${session.packageName})")
         sb.appendLine("Session Date: $dateStr")
-        sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, verifiedCount, false)}")
-        sb.appendLine("Unique Servers: $uniqueCount | Trackers: $trackerCount | High-Risk/Leaks: $criticalCount | Verified: $verifiedCount")
+        sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, confirmedCount, correlatedCount, false)}")
+        sb.appendLine("Unique Servers: $uniqueCount | Trackers: $trackerCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
         sb.appendLine("Traffic Volume: Sent ${formatBytes(session.totalBytesSent)} / Received ${formatBytes(session.totalBytesReceived)}")
         sb.appendLine()
         sb.appendLine("EXTERNAL SERVERS CONTACTED ($uniqueCount Unique):")
         sb.appendLine("-----------------------------------------")
 
         session.flows.take(25).forEach { flow ->
-            val verifiedTag = if (flow.isVerifiedExfiltration) " [VERIFIED LEAK]" else ""
-            sb.appendLine("[${friendlyLevelTag(flow)}]$verifiedTag ${flow.domain}")
+            val riskTag = riskTagForFlow(flow)
+            sb.appendLine("[${friendlyLevelTag(flow)}]$riskTag ${flow.domain}")
             sb.appendLine("  Company/Type: ${flow.entity} (${flow.category}) | Sent ${formatBytes(flow.bytesSent)} / Recv ${formatBytes(flow.bytesReceived)}")
             if (flow.reason.isNotBlank()) {
                 sb.appendLine("  What this means: ${flow.reason}")
@@ -313,7 +350,7 @@ object ReportExporter {
 
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         val auditScope = when {
-            staticReport != null && dynamicSession != null -> "Unified Privacy Audit (Verified Code-to-Network Findings)"
+            staticReport != null && dynamicSession != null -> "Unified Privacy Audit (Confirmed & Correlated Findings)"
             dynamicSession != null -> "On-Device Live Network Privacy Audit"
             else -> "Static Code Taint Analysis Report"
         }
@@ -343,14 +380,16 @@ object ReportExporter {
             val uniqueEndpointsCount = flows.size
             val trackerCount = flows.count { it.classification == DynamicThreatClassification.COMMERCIAL_TRACKER.name }
             val criticalCount = flows.count { it.threatLevel == "CRITICAL" || it.threatLevel == "HIGH" }
-            val verifiedCount = flows.count { it.isVerifiedExfiltration }
+            val confirmedCount = flows.count { it.classification == DynamicThreatClassification.PLAINTEXT_PII.name }
+            val correlatedCount = flows.count { it.isVerifiedExfiltration && it.classification != DynamicThreatClassification.PLAINTEXT_PII.name }
 
             val verdictText = buildPlainVerdict(
                 appName = appName,
                 endpointCount = uniqueEndpointsCount,
                 trackerCount = trackerCount,
                 criticalCount = criticalCount,
-                verifiedCount = verifiedCount,
+                confirmedCount = confirmedCount,
+                correlatedCount = correlatedCount,
                 hasStaticCorrelation = (staticReport != null)
             )
             val verdictLines = wrapText(verdictText, 84)
@@ -359,7 +398,7 @@ object ReportExporter {
             ensureSpace(summaryHeight + 16f)
 
             val dynBoxColor = when {
-                verifiedCount > 0 || criticalCount > 0 -> Color.rgb(255, 235, 238)
+                confirmedCount > 0 || correlatedCount > 0 || criticalCount > 0 -> Color.rgb(255, 235, 238)
                 trackerCount > 0 -> Color.rgb(255, 243, 224)
                 else -> Color.rgb(232, 245, 233)
             }
@@ -384,7 +423,7 @@ object ReportExporter {
             boxY += 16f
             val statusPaint = Paint().apply {
                 color = when {
-                    verifiedCount > 0 || criticalCount > 0 -> Color.rgb(198, 40, 40)
+                    confirmedCount > 0 || correlatedCount > 0 || criticalCount > 0 -> Color.rgb(198, 40, 40)
                     trackerCount > 0 -> Color.rgb(230, 81, 0)
                     else -> Color.rgb(46, 125, 50)
                 }
@@ -392,12 +431,12 @@ object ReportExporter {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             canvas.drawText(
-                "High-Risk / Suspicious Alerts: $criticalCount   |   Verified / Likely Leaks: $verifiedCount",
+                "Confirmed Cleartext Leaks: $confirmedCount   |   Correlated Risks: $correlatedCount   |   High-Risk Alerts: $criticalCount",
                 48f, boxY, statusPaint
             )
             y += summaryHeight + 16f
 
-            // Dynamic Flows List (only verified/likely or observed network servers — never raw internal static paths)
+            // Dynamic Flows List (confirmed cleartext leaks, correlated risks, or observed endpoints)
             ensureSpace(36f)
             canvas.drawText("EXTERNAL SERVERS & FINDINGS ($uniqueEndpointsCount UNIQUE):", 36f, y, headerPaint)
             y += 18f
@@ -419,9 +458,9 @@ object ReportExporter {
                     else -> Color.rgb(84, 110, 122)
                 }
                 val levelPaint = Paint(boldPaint).apply { color = badgeColor }
-                val verifiedText = if (flow.isVerifiedExfiltration) " [VERIFIED LEAK]" else ""
+                val riskText = riskTagForFlow(flow)
                 canvas.drawText(
-                    "[${friendlyLevelTag(flow)}]$verifiedText  ${flow.domain}",
+                    "[${friendlyLevelTag(flow)}]$riskText  ${flow.domain}",
                     40f, y, levelPaint
                 )
                 y += 13f
@@ -468,11 +507,23 @@ object ReportExporter {
             y += 90f
 
             if (staticReport.findings.isNotEmpty()) {
+                val sortedFindings = staticReport.findings.sortedBy { leak ->
+                    val src = (leak.source?.target_signature ?: leak.source?.method ?: "").lowercase()
+                    val snk = (leak.sink?.target_signature ?: leak.sink?.method ?: "").lowercase()
+                    val isNetwork = listOf("http", "okhttp", "retrofit", "socket", "webview", "openconnection").any { snk.contains(it) }
+                    val isNoisy = snk.contains("string;->replace") || snk.contains("util/log;") ||
+                        snk.contains("printstream") || snk.contains("printstacktrace") || src == snk
+                    when {
+                        isNetwork -> 0
+                        !isNoisy -> 1
+                        else -> 2
+                    }
+                }
                 ensureSpace(32f)
-                canvas.drawText("DOCUMENTED STATIC SOURCE-TO-SINK PATHS:", 36f, y, headerPaint)
+                canvas.drawText("PRIORITIZED STATIC SOURCE-TO-SINK PATHS:", 36f, y, headerPaint)
                 y += 16f
 
-                staticReport.findings.take(15).forEachIndexed { index, leak ->
+                sortedFindings.take(15).forEachIndexed { index, leak ->
                     ensureSpace(44f)
                     canvas.drawText("#${index + 1} [${leak.confidence ?: "DETECTED"}] Code Path", 40f, y, boldPaint)
                     y += 13f

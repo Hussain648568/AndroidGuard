@@ -140,6 +140,15 @@ class AndroidGuardVpnService : VpnService() {
             .setMtu(1500)
             .setBlocking(true)
 
+        // Route IPv6 into the TUN interface so non-IPv4 packets are cleanly dropped,
+        // forcing dual-stack apps onto IPv4 where DNS/SNI telemetry is observable.
+        try {
+            builder.addAddress("fd00:1::2", 128)
+            builder.addRoute("::", 0)
+        } catch (e: Exception) {
+            Log.w(TAG, "IPv6 TUN route not applied: ${e.message}")
+        }
+
         // Isolate strictly to target app UID (non-root per-app telemetry)
         try {
             builder.addAllowedApplication(targetPkg)

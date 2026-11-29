@@ -324,18 +324,19 @@ class ThreatMatcher:
                         is_verified_exfiltration=False
                     )
 
+                display_category = "Telemetry / Analytics" if category.lower() == "content" else category
                 is_verified = bool(static_sources)
                 reason_text = (
-                    f"Sends network requests to {entity} ({category}). App code also accesses {static_sources[0]}."
+                    f"Correlated risk: App code accesses {static_sources[0]} toward a network sink and contacted {entity} ({display_category})."
                     if is_verified else
-                    f"Contacts {entity} {category.lower()} network (commonly used for ads or analytics)."
+                    f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
                 )
                 
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
                     threat_level=ThreatLevel.MEDIUM if not is_verified else ThreatLevel.HIGH,
                     domain=domain,
-                    category=category,
+                    category=display_category,
                     entity=entity,
                     reason=reason_text,
                     is_verified_exfiltration=is_verified,
@@ -345,7 +346,7 @@ class ThreatMatcher:
             ep_match = self._match_set_suffix(domain, self.easyprivacy)
             if ep_match:
                 is_verified = bool(static_sources)
-                reason_suffix = f" Correlated with static source: {static_sources[0]}." if is_verified else ""
+                reason_suffix = f" Correlated code access: {static_sources[0]}." if is_verified else ""
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
                     threat_level=ThreatLevel.MEDIUM if not is_verified else ThreatLevel.HIGH,
@@ -357,15 +358,15 @@ class ThreatMatcher:
                     correlated_static_source=static_sources[0] if is_verified else None
                 )
 
-        # 7. Unclassified Third-Party Domain (Promote if Static Taint Exists)
+        # 7. Unclassified Third-Party Domain (Promote as correlated risk if static privacy taint exists)
         if domain and static_sources:
             return ThreatMatchResult(
                 classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
                 threat_level=ThreatLevel.MEDIUM,
                 domain=domain,
-                category="Undeclared Endpoint + Static Leak",
+                category="External Server + Privacy Path",
                 entity="Third Party",
-                reason=f"App accesses sensitive data statically ({static_sources[0]}) and connects to undeclared external endpoint.",
+                reason=f"Correlated risk: App code accesses {static_sources[0]} and connects to an unclassified external server.",
                 is_verified_exfiltration=True,
                 correlated_static_source=static_sources[0]
             )

@@ -230,11 +230,12 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     )
                 }
 
+                val displayCategory = if (isBenignContentCategory(meta.category)) "Telemetry / Analytics" else meta.category
                 val isVerified = staticTaintSources.isNotEmpty()
                 val reasonText = if (isVerified) {
-                    "Sends network requests to ${meta.entity} (${meta.category}). App code also accesses ${staticTaintSources.first()}."
+                    "Correlated risk: App code accesses ${staticTaintSources.first()} toward a network sink and contacted ${meta.entity} ($displayCategory)."
                 } else {
-                    "Contacts ${meta.entity} ${meta.category.lowercase()} network (commonly used for ads or analytics)."
+                    "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
                 }
 
                 return DynamicAuditResult(
@@ -242,7 +243,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     classification = DynamicThreatClassification.COMMERCIAL_TRACKER,
                     threatLevel = if (isVerified) DynamicThreatLevel.HIGH else DynamicThreatLevel.MEDIUM,
                     domain = domain,
-                    category = meta.category,
+                    category = displayCategory,
                     entity = meta.entity,
                     reason = reasonText,
                     isVerifiedExfiltration = isVerified,
@@ -254,7 +255,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             if (epMatch != null) {
                 val isVerified = staticTaintSources.isNotEmpty()
                 val reasonText = if (isVerified) {
-                    "Contacts known tracking service ($epMatch). App code accesses ${staticTaintSources.first()}."
+                    "Correlated risk: App code accesses ${staticTaintSources.first()} and contacted tracking service ($epMatch)."
                 } else {
                     "Contacts known tracking/telemetry domain ($epMatch)."
                 }
@@ -273,16 +274,16 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             }
         }
 
-        // 7. Unclassified Third Party (Promote only when real privacy-to-network taint exists)
+        // 7. Unclassified Third Party (Promote as correlated risk only when real privacy-to-network taint exists)
         if (domain != null && staticTaintSources.isNotEmpty()) {
             return DynamicAuditResult(
                 packet = packet,
                 classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
                 threatLevel = DynamicThreatLevel.MEDIUM,
                 domain = domain,
-                category = "External Endpoint + Privacy Flow",
+                category = "External Server + Privacy Path",
                 entity = "External Server",
-                reason = "Connects to external server while app code reads ${staticTaintSources.first()}.",
+                reason = "Correlated risk: App code accesses ${staticTaintSources.first()} and connects to an external server.",
                 isVerifiedExfiltration = true,
                 correlatedStaticSource = staticTaintSources.first()
             )

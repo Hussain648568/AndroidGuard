@@ -160,6 +160,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val activeJob by viewModel.activeJob.collectAsState()
+    val queuedJobs by viewModel.queuedJobs.collectAsState()
     val historyList by viewModel.history.collectAsState()
     val dynamicHistoryList by viewModel.dynamicHistory.collectAsState()
     val navigationTab by viewModel.activeTab.collectAsState()
@@ -175,6 +176,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
 
     var pendingVpnTarget by remember { mutableStateOf<InstalledApp?>(null) }
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
+    var pdfCacheVersion by remember { mutableIntStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
 
     if (showServerDialog) {
@@ -183,13 +185,14 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                 ApiClient.getConfiguredServer(context).ifBlank { ApiClient.DEFAULT_LAN_HOST }
             )
         }
+        var cachedPdfCount by remember { mutableIntStateOf(ReportExporter.getCachedPdfCount(context)) }
         AlertDialog(
             onDismissRequest = { showServerDialog = false },
-            title = { Text("Static Server Connection", fontWeight = FontWeight.Bold) },
+            title = { Text("Server & Cache Settings", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
-                        "Enter your PC's Wi-Fi IP:Port for real phone Static Scans (Live VPN Monitor works 100% offline without a server).",
+                        "Local Dev Mode (HTTP over Wi-Fi/USB): Enter your laptop's IP:Port for Static Scans. Live VPN Monitoring works 100% offline.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -197,11 +200,29 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                     OutlinedTextField(
                         value = serverInput,
                         onValueChange = { serverInput = it },
-                        label = { Text("Server Host:Port") },
+                        label = { Text("Dev Server Host:Port") },
                         placeholder = { Text(ApiClient.DEFAULT_LAN_HOST) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val removed = ReportExporter.clearCachedPdfs(context)
+                            cachedPdfCount = ReportExporter.getCachedPdfCount(context)
+                            Toast.makeText(context, "Deleted $removed cached PDF file(s)", Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = cachedPdfCount > 0,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (cachedPdfCount > 0) "Delete Cached PDFs ($cachedPdfCount)" else "No Cached PDFs",
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -227,7 +248,17 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
             pdfFile = pdfFile,
             onDismiss = { previewPdfFile = null },
             onShare = { ReportExporter.sharePdfFile(context, pdfFile) },
-            onOpenExternal = { ReportExporter.openPdfExternally(context, pdfFile) }
+            onOpenExternal = { ReportExporter.openPdfExternally(context, pdfFile) },
+            onDelete = {
+                val deleted = ReportExporter.deleteCachedPdf(pdfFile)
+                previewPdfFile = null
+                pdfCacheVersion++
+                Toast.makeText(
+                    context,
+                    if (deleted) "Deleted cached PDF" else "PDF already removed",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         )
     }
 
@@ -265,6 +296,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         ApiClient.init(context)
         viewModel.checkServerStatus()
+        viewModel.resumePendingScanIfAny(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
@@ -362,18 +394,32 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                             0 -> AppListScreen(
                                 apps = state.apps,
                                 activeJob = activeJob,
+                                queuedJobs = queuedJobs,
                                 historyList = historyList,
                                 activeVpnPackage = if (isVpnMonitoring) vpnTargetPackageName else null,
                                 isServerConnected = isServerConnected,
                                 onRetryServerCheck = { viewModel.checkServerStatus() },
                                 onOpenServerSettings = { showServerDialog = true },
+                                onCancelCurrentAnalysis = {
+                                    viewModel.cancelCurrentAnalysis(context)
+                                    Toast.makeText(context, "Cancelling active analysis...", Toast.LENGTH_SHORT).show()
+                                },
+                                onRemoveQueuedAnalysis = { pkg ->
+                                    viewModel.removeQueuedAnalysis(context, pkg)
+                                    Toast.makeText(context, "Removed from static queue", Toast.LENGTH_SHORT).show()
+                                },
+                                onCancelAllAnalyses = {
+                                    viewModel.cancelAllAnalyses(context)
+                                    Toast.makeText(context, "Cancelled all static analyses", Toast.LENGTH_SHORT).show()
+                                },
                                 onAppSelected = { app ->
+                                    val msg = if (activeJob != null) {
+                                        "Queued ${app.appName} for static analysis"
+                                    } else {
+                                        "Analysis started in background for ${app.appName}!"
+                                    }
                                     viewModel.startBackgroundAnalysis(context, app)
-                                    Toast.makeText(
-                                        context,
-                                        "Analysis started in background for ${app.appName}!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 onViewHistoryReport = { item ->
                                     viewModel.openHistoryReport(item)
@@ -401,14 +447,17 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                                 },
                                 onExportPdf = {
                                     previewPdfFile = viewModel.saveAndGenerateDynamicPdfFile(context)
+                                    pdfCacheVersion++
                                 }
                             )
                             else -> AnalysisHistoryScreen(
                                 history = historyList,
                                 dynamicHistory = dynamicHistoryList,
+                                pdfCacheVersion = pdfCacheVersion,
                                 onOpenReport = { item -> viewModel.openHistoryReport(item) },
                                 onExportDynamicPdf = { session ->
                                     previewPdfFile = ReportExporter.generateDynamicSessionPdfFile(context, session)
+                                    pdfCacheVersion++
                                 },
                                 onShareDynamicText = { session ->
                                     ReportExporter.shareDynamicSessionText(context, session)
@@ -419,7 +468,10 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                     is UiState.Result -> ResultScreen(
                         result = state,
                         onBack = { viewModel.resetToAppList() },
-                        onPreviewPdf = { file -> previewPdfFile = file }
+                        onPreviewPdf = { file ->
+                            previewPdfFile = file
+                            pdfCacheVersion++
+                        }
                     )
                     is UiState.Error -> ErrorScreen(state.error) { viewModel.resetToAppList() }
                 }
@@ -456,11 +508,15 @@ fun LoadingScreen(message: String) {
 fun AppListScreen(
     apps: List<InstalledApp>,
     activeJob: ActiveAnalysisJob?,
+    queuedJobs: List<ActiveAnalysisJob> = emptyList(),
     historyList: List<AuditHistoryItem>,
     activeVpnPackage: String? = null,
     isServerConnected: Boolean? = null,
     onRetryServerCheck: () -> Unit = {},
     onOpenServerSettings: () -> Unit = {},
+    onCancelCurrentAnalysis: () -> Unit = {},
+    onRemoveQueuedAnalysis: (String) -> Unit = {},
+    onCancelAllAnalyses: () -> Unit = {},
     onAppSelected: (InstalledApp) -> Unit,
     onViewHistoryReport: (AuditHistoryItem) -> Unit,
     onStartLiveMonitor: (InstalledApp) -> Unit = {}
@@ -561,7 +617,7 @@ fun AppListScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Analyzing ${activeJob.appName} (in Background)",
+                                    text = "Analyzing ${activeJob.appName}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -573,6 +629,76 @@ fun AppListScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            TextButton(
+                                onClick = onCancelCurrentAnalysis,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "Cancel",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFC62828)
+                                )
+                            }
+                        }
+
+                        if (queuedJobs.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Queued (${queuedJobs.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (queuedJobs.size > 1) {
+                                        TextButton(
+                                            onClick = onCancelAllAnalyses,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(24.dp)
+                                        ) {
+                                            Text("Clear All", fontSize = 10.5.sp, color = Color(0xFFC62828))
+                                        }
+                                    }
+                                }
+                                queuedJobs.forEach { qJob ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "• ${qJob.appName}",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { onRemoveQueuedAnalysis(qJob.packageName) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(24.dp)
+                                        ) {
+                                            Text("Cancel", fontSize = 11.sp, color = Color(0xFFC62828))
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -595,7 +721,7 @@ fun AppListScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Running in background (up to 30 mins). You can freely use other apps. A notification will alert you when complete!",
+                                text = "FlowDroid (3m timeout) -> Fallback AST. You can freely use other apps!",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -655,6 +781,7 @@ fun AppListScreen(
             ) {
                 itemsIndexed(filteredApps) { _, app ->
                     val isAppCurrentlyAnalyzing = activeJob?.packageName == app.packageName
+                    val isAppQueued = queuedJobs.any { it.packageName == app.packageName }
                     val auditedItem = historyList.find { it.packageName == app.packageName }
 
                     Card(
@@ -662,7 +789,7 @@ fun AppListScreen(
                         shape = RoundedCornerShape(16.dp),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isAppCurrentlyAnalyzing)
+                            containerColor = if (isAppCurrentlyAnalyzing || isAppQueued)
                                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
                             else if (auditedItem != null)
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
@@ -670,7 +797,7 @@ fun AppListScreen(
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
                         onClick = {
-                            if (!isAppCurrentlyAnalyzing) {
+                            if (!isAppCurrentlyAnalyzing && !isAppQueued) {
                                 if (auditedItem != null) {
                                     onViewHistoryReport(auditedItem)
                                 } else {
@@ -765,6 +892,20 @@ fun AppListScreen(
                                         Text("Running", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
+                            } else if (isAppQueued) {
+                                Surface(
+                                    onClick = { onRemoveQueuedAnalysis(app.packageName) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF57C00).copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = "Queued • ×",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFE65100),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
                             } else if (auditedItem != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Button(
@@ -845,10 +986,13 @@ fun AppListScreen(
 fun AnalysisHistoryScreen(
     history: List<AuditHistoryItem>,
     dynamicHistory: List<DynamicAuditSessionSummary> = emptyList(),
+    pdfCacheVersion: Int = 0,
     onOpenReport: (AuditHistoryItem) -> Unit,
     onExportDynamicPdf: (DynamicAuditSessionSummary) -> Unit = {},
     onShareDynamicText: (DynamicAuditSessionSummary) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var cachedPdfs by remember(pdfCacheVersion) { mutableStateOf(ReportExporter.listCachedPdfs(context)) }
     if (history.isEmpty() && dynamicHistory.isEmpty()) {
         Column(
             modifier = Modifier
@@ -887,6 +1031,74 @@ fun AnalysisHistoryScreen(
                 .fillMaxSize()
                 .verticalScrollbar(listState)
         ) {
+            if (cachedPdfs.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cached PDF Reports (${cachedPdfs.size})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (cachedPdfs.size > 1) {
+                                    TextButton(
+                                        onClick = {
+                                            val deleted = ReportExporter.clearCachedPdfs(context)
+                                            cachedPdfs = ReportExporter.listCachedPdfs(context)
+                                            Toast.makeText(context, "Deleted $deleted cached PDF(s)", Toast.LENGTH_SHORT).show()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("Delete All", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            cachedPdfs.forEach { pdfFile ->
+                                val displayName = pdfFile.name
+                                    .removePrefix("AndroidGuard_")
+                                    .removeSuffix("_Dossier.pdf")
+                                    .replace("_", " ")
+                                val kb = (pdfFile.length() / 1024L).coerceAtLeast(1L)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$displayName ($kb KB)",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            ReportExporter.deleteCachedPdf(pdfFile)
+                                            cachedPdfs = ReportExporter.listCachedPdfs(context)
+                                            Toast.makeText(context, "Deleted $displayName PDF", Toast.LENGTH_SHORT).show()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("Delete", fontSize = 11.5.sp, color = Color(0xFFD32F2F))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (dynamicHistory.isNotEmpty()) {
                 item {
                     Text(

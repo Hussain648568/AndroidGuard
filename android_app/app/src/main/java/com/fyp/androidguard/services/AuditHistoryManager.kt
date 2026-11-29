@@ -6,11 +6,20 @@ import com.fyp.androidguard.network.dynamic.DynamicAuditSessionSummary
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
+data class PendingScanRecord(
+    val appName: String,
+    val packageName: String,
+    val runId: String,
+    val sha256: String,
+    val startedAtMs: Long = System.currentTimeMillis()
+)
+
 object AuditHistoryManager {
 
     private const val PREFS_NAME = "androidguard_audit_history"
     private const val KEY_HISTORY = "history_items"
     private const val KEY_DYNAMIC_HISTORY = "dynamic_history_items"
+    private const val KEY_PENDING_SCAN = "pending_static_scan"
     private val gson = Gson()
 
     fun getHistory(context: Context): List<AuditHistoryItem> {
@@ -66,5 +75,25 @@ object AuditHistoryManager {
 
     fun getLatestDynamicForPackage(context: Context, packageName: String): DynamicAuditSessionSummary? {
         return getDynamicSessions(context).firstOrNull { it.packageName == packageName }
+    }
+
+    fun savePendingScan(context: Context, record: PendingScanRecord) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_PENDING_SCAN, gson.toJson(record)).apply()
+    }
+
+    fun getPendingScan(context: Context): PendingScanRecord? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val json = prefs.getString(KEY_PENDING_SCAN, null) ?: return null
+        return try {
+            gson.fromJson(json, PendingScanRecord::class.java)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun clearPendingScan(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_PENDING_SCAN).apply()
     }
 }

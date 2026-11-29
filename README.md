@@ -1,12 +1,12 @@
 
 
-# 🛡️ AndroidGuard: On-Device Data Leakage Detection & Privacy Auditing for Benign Android Apps
+# 🛡️ AndroidGuard: On-Device Data Leakage Detection for Benign Android Applications
 
 **Project Code:** F26-081-AndroidGuard  
 **Degree:** BS Cyber Security  
 **Institution:** FAST National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad  
-**Team Members:** Musab & Hussain  
-**Current Milestone:** Iteration 2: On-Device Dynamic Network Auditing (In Progress)  
+**Team Members:** Musab Ahmad & Muhammad Hussain  
+**Current Milestone:** Iteration 1 & Iteration 2 Completed (FYP-I Final Ready)  
 
 ---
 
@@ -30,10 +30,10 @@ The project is structured into **four sequential iterations** across FYP-I and F
 
 | Iteration | Focus Area | Status | Key Deliverables |
 | :---: | :--- | :---: | :--- |
-| **Iteration 1** | **Static Analysis** | **COMPLETED (100%)** *(Mid Goal)* | Dual-tier pipeline (FlowDroid 15GB + Smali AST Fallback), Axplorer permission mapping, SHA-256 caching (<0.5s), Jetpack Compose client, Analysis History, on-device PDF export. |
-| **Iteration 2** | **Dynamic Analysis** | **NEXT MILESTONE** *(FYP-I Final)* | On-device local VPN (`VpnService`), per-UID target APK traffic isolation, continuous network monitoring, Disconnect.me & EasyPrivacy (EasyList) tracker domain matching, plaintext HTTP leak detection. |
-| **Iteration 3** | **Policy Scrapping** | **PLANNED** *(FYP-II Phase 1)* | Privacy Policy extraction from developer URL, Google Play Store Data Safety Section (DSS) scraping, handling missing policies (direct leak evidence), structured JSON policy export. |
-| **Iteration 4** | **LLM Policy Mapping & Scoring** | **PLANNED** *(FYP-II Final)* | LLM prompt pipeline ingesting static traces + dynamic traffic + policy text, differential flow verification, flagging undisclosed data harvesting, final objective security score & verdict. |
+| **Iteration 1** | **Static Analysis** | **COMPLETED (100%)** *(FYP-I Mid)* | Dual-tier pipeline (FlowDroid 15GB + Smali AST Fallback), Axplorer permission mapping, SHA-256 caching (<0.5s), sequential static queue + cancellation, Jetpack Compose client, Analysis History, standalone PDF export. |
+| **Iteration 2** | **Dynamic Analysis & Hybrid Correlation** | **COMPLETED (100%)** *(FYP-I Final)* | Non-root `VpnService` with `addAllowedApplication()` per-app routing, DNS & TLS SNI metadata + cleartext HTTP PII inspection (QUIC/IPv6 fallback to IPv4), 4-feed intelligence (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhooks + Mobile Ad SDKs), two-tier risk labeling (`Confirmed Cleartext Leak` vs `Correlated Leak Risk`), 1:1 endpoint deduplication, layman-friendly Unified PDF + in-app PDF previewer. |
+| **Iteration 3** | **Policy Scraping** | **PLANNED** *(FYP-II Mid)* | Privacy Policy extraction from developer URL via headless browser, Google Play Store Data Safety Section (DSS) scraping, missing-policy compliance flags. |
+| **Iteration 4** | **LLM Policy-to-Behavior Mapping** | **PLANNED** *(FYP-II Final)* | LLM pipeline mapping observed static/runtime flows against scraped DSS & legal policy disclosures to flag undeclared harvesting. |
 
 ---
 
@@ -102,15 +102,25 @@ The project is structured into **four sequential iterations** across FYP-I and F
 FYP/
 ├── android_app/                  # Native Android Client (Kotlin & Jetpack Compose)
 │   ├── app/src/main/java/com/fyp/androidguard/
-│   │   ├── MainActivity.kt       # Navigation, Installed Apps Catalog, History, Result View
-│   │   ├── network/              # Retrofit & OkHttp (Dual-route: 10.0.2.2 & 127.0.0.1)
-│   │   ├── services/             # AnalysisService (Background FGS), StateManager, HistoryManager
-│   │   └── utils/                # CryptoUtils (SHA-256 streaming), ReportExporter (Canvas PDF generator)
+│   │   ├── MainActivity.kt       # Navigation, Apps Catalog, Queue/Cancel UI, History, PDF Cache Clear
+│   │   ├── network/              # Retrofit & OkHttp + dynamic/ (PacketParser, ThreatMatcher, Models)
+│   │   ├── services/             # AnalysisService (Queue/Cancel/Resume), AndroidGuardVpnService, DynamicAuditManager
+│   │   ├── ui/components/        # PdfPreviewDialog (In-app native PdfRenderer viewer)
+│   │   └── utils/                # CryptoUtils (SHA-256 streaming), ReportExporter (Separate Static & Unified PDF)
 │   └── build.gradle.kts
 │
 ├── api/                          # FastAPI Backend Daemon
-│   ├── main.py                   # REST API Orchestrator (FlowDroid -> Fallback Failover & Cache)
-│   └── tests/                    # Automated unit tests for API endpoints
+│   ├── main.py                   # REST API Orchestrator (/analyze, /status, /report, /cancel, /cache/check)
+│   └── tests/                    # 5 integration tests for API endpoints
+│
+├── dynamic_auditor/              # Python Reference Packet Parser & Threat Matcher + 16 unit tests
+│   ├── packet_parser.py
+│   ├── threat_matcher.py
+│   └── tests/
+│
+├── scripts/
+│   ├── fetch_threat_datasets.py  # Ingests Disconnect.me, EasyPrivacy, URLhaus, Ad SDKs -> threat_intelligence.json
+│   └── evaluate_ground_truth.py  # 18-case ground-truth Precision/Recall/FPR benchmark
 │
 ├── fallback_analyzer/            # Custom Multi-Core Smali AST Static Analyzer
 │   ├── cli.py                    # Standalone CLI interface
@@ -118,12 +128,13 @@ FYP/
 │   ├── linker.py                 # 3-Tier structural proximity linker (L1, L2, L3)
 │   ├── permission_mapper.py      # Axplorer permission mapping and manifest validator
 │   ├── susi_loader.py            # SuSi source and sink loader
-│   └── tests/                    # 15 unit tests covering parser, linker, and heuristics
+│   └── tests/                    # 15 unit tests covering parser, linker, and scorer
 │
-├── datasets/                     # Scientific Threat Models & Permission Databases
+├── datasets/                     # Scientific Threat Models, Permission Databases & Tracker Intelligence
 │   ├── SourcesAndSinks.txt       # SuSi ML classified sources & sinks
 │   ├── framework-map-25.txt      # Axplorer Android Framework API-to-permission mapping
-│   └── sdk-map-25.txt            # Axplorer Android SDK API-to-permission mapping
+│   ├── sdk-map-25.txt            # Axplorer Android SDK API-to-permission mapping
+│   └── trackers/                 # Normalized threat_intelligence.json & SQLite DB
 │
 ├── FlowDroid-2.15.1/             # FlowDroid binary JAR distribution
 ├── runs/                         # Analysis runtime directories
@@ -157,16 +168,15 @@ pip install fastapi uvicorn requests pytest python-multipart psutil
 pip install -r fallback_analyzer/requirements.txt
 ```
 
-### Step 3: Run the Automated Unit Test Suites
-Verify that both the backend API and the fallback engine pass 100% of tests:
+### Step 3: Run Automated Tests & Ground-Truth Benchmark
+Verify that all 36 Python tests and the 18-case ground-truth evaluation pass 100%:
 ```powershell
-# 1. Test Backend API endpoints
-pytest api/tests/
+# 1. Run Python unit & integration suites (36 tests)
+python -m pytest fallback_analyzer/tests/ api/tests/ dynamic_auditor/tests/ -v
 
-# 2. Test Fallback Analyzer parser & linker
-pytest fallback_analyzer/tests/
+# 2. Run controlled ground-truth Precision/Recall/FPR evaluation (18 cases)
+python scripts/evaluate_ground_truth.py
 ```
-*(Both suites must report 100% green passing status).*
 
 ### Step 4: Start the FastAPI Backend Server
 Run the backend daemon bound to all network interfaces on port 8080:

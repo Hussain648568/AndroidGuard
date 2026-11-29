@@ -39,7 +39,8 @@ fun PdfPreviewDialog(
     pdfFile: File,
     onDismiss: () -> Unit,
     onShare: () -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenExternal: () -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     var pages by remember(pdfFile) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     var isLoading by remember(pdfFile) { mutableStateOf(true) }
@@ -172,15 +173,24 @@ fun PdfPreviewDialog(
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (onDelete != null) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                        }
+                    }
                     OutlinedButton(
                         onClick = onOpenExternal,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text("Open App", fontSize = 12.sp)
                     }
                     Button(
@@ -189,7 +199,7 @@ fun PdfPreviewDialog(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text("Share / Save", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }

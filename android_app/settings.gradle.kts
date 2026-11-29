@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AndroidGuard"
 include(":app")
+include(":leakbench")
