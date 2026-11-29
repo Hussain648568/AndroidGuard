@@ -148,6 +148,36 @@ class ThreatMatcher:
         ]
         self.suspicious_ports = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
 
+    _TRACKER_KEYWORD_TOKENS = (
+        "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
+        "pixel", "tracking", "tracker", "adservice", "adserver", "adsdk",
+        "doubleclick", "logging", "beacon", "stats",
+    )
+
+    @classmethod
+    def _has_tracker_keyword(cls, domain: str) -> bool:
+        for lbl in domain.lower().split("."):
+            if lbl in ("ad", "ads") or lbl.startswith("ad-") or lbl.startswith("ads-") or lbl.endswith("-ads") or lbl.startswith("ads"):
+                return True
+            if any(tok in lbl for tok in cls._TRACKER_KEYWORD_TOKENS):
+                return True
+        return False
+
+    @staticmethod
+    def _is_root_domain_key(key: str) -> bool:
+        parts = key.lower().split(".")
+        return len(parts) <= 2 or (len(parts) == 3 and len(parts[1]) <= 3 and len(parts[2]) == 2)
+
+    def _is_explicit_tracker_subdomain(self, domain: str) -> bool:
+        labels = domain.lower().split(".")
+        if len(labels) < 3:
+            return domain.lower() in self.easyprivacy
+        sub_labels = labels[:-2]
+        for lbl in sub_labels:
+            if lbl in ("ad", "ads") or any(tok in lbl for tok in self._TRACKER_KEYWORD_TOKENS):
+                return True
+        return domain.lower() in self.easyprivacy
+
     def _match_domain_suffix(self, domain: str, catalog: Dict[str, Dict[str, str]]) -> Optional[Tuple[str, Dict[str, str]]]:
         """
         Matches domain and all parent labels against catalog.
@@ -279,17 +309,17 @@ class ThreatMatcher:
                 correlated_static_source=static_sources[0] if static_sources else packet.detected_pii[0]
             )
 
-        # 5. Check First-Party Whitelist
-        if domain:
+        # 5. Check First-Party Whitelist (Inferred via package reverse-DNS)
+        if domain and not self._is_explicit_tracker_subdomain(domain):
             for fp in first_party:
                 if domain == fp or domain.endswith("." + fp):
                     return ThreatMatchResult(
                         classification=ThreatClassification.FIRST_PARTY,
                         threat_level=ThreatLevel.BENIGN,
                         domain=domain,
-                        category="Application Backend",
-                        entity="First Party",
-                        reason="Destination belongs to verified first-party app backend.",
+                        category="Application Backend (Inferred)",
+                        entity="First-Party (Inferred)",
+                        reason="Domain inferred as first-party backend via app package reverse-DNS.",
                         is_verified_exfiltration=False
                     )
 
@@ -308,12 +338,13 @@ class ThreatMatcher:
         # 6. Check Commercial Tracker & Advertising Networks (Disconnect.me + EasyPrivacy)
         if domain:
             tracker_match = self._match_domain_suffix(domain, self.trackers)
+            ep_match = self._match_set_suffix(domain, self.easyprivacy)
             if tracker_match:
                 matched_domain, meta = tracker_match
                 category = meta.get("category", "Tracking")
                 entity = meta.get("entity", "Third Party")
 
-                if category.lower() == "content" and not self._match_set_suffix(domain, self.easyprivacy):
+                if category.lower() == "content" and not ep_match:
                     return ThreatMatchResult(
                         classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
                         threat_level=ThreatLevel.LOW,
@@ -326,15 +357,28 @@ class ThreatMatcher:
 
                 display_category = "Telemetry / Analytics" if category.lower() == "content" else category
                 is_verified = bool(static_sources)
-                reason_text = (
-                    f"Correlated risk: App code accesses {static_sources[0]} toward a network sink and contacted {entity} ({display_category})."
-                    if is_verified else
-                    f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
+                single_feed_domain_only = (
+                    self._is_root_domain_key(matched_domain)
+                    and not ep_match
+                    and not self._has_tracker_keyword(domain)
                 )
-                
+                effective_level = (
+                    ThreatLevel.MEDIUM
+                    if single_feed_domain_only or not is_verified
+                    else ThreatLevel.HIGH
+                )
+                if single_feed_domain_only and is_verified:
+                    reason_text = f"Listed as {display_category} (domain-level), owner unverified. Correlated static access: {static_sources[0]}."
+                elif single_feed_domain_only:
+                    reason_text = f"Listed as {display_category} (domain-level), owner unverified."
+                elif is_verified:
+                    reason_text = f"Correlated risk: App code accesses {static_sources[0]} toward a network sink and contacted {entity} ({display_category})."
+                else:
+                    reason_text = f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
+
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
-                    threat_level=ThreatLevel.MEDIUM if not is_verified else ThreatLevel.HIGH,
+                    threat_level=effective_level,
                     domain=domain,
                     category=display_category,
                     entity=entity,
@@ -343,7 +387,6 @@ class ThreatMatcher:
                     correlated_static_source=static_sources[0] if is_verified else None
                 )
 
-            ep_match = self._match_set_suffix(domain, self.easyprivacy)
             if ep_match:
                 is_verified = bool(static_sources)
                 reason_suffix = f" Correlated code access: {static_sources[0]}." if is_verified else ""

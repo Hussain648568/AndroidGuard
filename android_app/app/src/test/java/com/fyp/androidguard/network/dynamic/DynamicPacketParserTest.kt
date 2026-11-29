@@ -316,36 +316,61 @@ class DynamicPacketParserTest {
     }
 
     @Test
-    fun testMultiSegmentFirstPartyAndTelemetrySubdomainHandling() {
+    fun testStrictReverseDnsFirstPartyAndDomainLevelDowngrade() {
         val matcher = ThreatIntelligenceMatcher()
-        DynamicAuditManager.startSession("com.yandex.yango", "Yango")
-        val hints = DynamicAuditManager.getFirstPartyHints()
-        assertTrue(hints.contains("yandex.com"))
-        assertTrue(hints.contains("yango.com"))
-        assertTrue(hints.contains("yango.tech"))
 
-        val firstPartyPacket = ParsedNetworkPacket(
+        // 1. Product segment / generic app name must NOT whitelist unrelated root domains
+        DynamicAuditManager.startSession("com.mystudio.weather", "Weather Pro")
+        val weatherHints = DynamicAuditManager.getFirstPartyHints()
+        assertEquals(listOf("mystudio.com"), weatherHints)
+        val weatherPacket = ParsedNetworkPacket(
             protocol = DynamicProtocolType.TCP,
             srcIp = "10.0.0.2",
-            dstIp = "93.158.134.11",
+            dstIp = "23.1.2.3",
             srcPort = 42000,
             dstPort = 443,
             rawLength = 120,
             payloadLength = 80,
-            domain = "mobileproxy.yango.com",
-            sni = "mobileproxy.yango.com"
+            domain = "weather.com",
+            sni = "weather.com"
         )
-        val resFirstParty = matcher.evaluatePacket(firstPartyPacket, firstPartyDomains = hints, staticTaintSources = listOf("GPS Location Data"))
-        assertEquals(DynamicThreatClassification.FIRST_PARTY, resFirstParty.classification)
-        assertEquals(DynamicThreatLevel.BENIGN, resFirstParty.threatLevel)
-
-        // Explicit telemetry subdomain on a first-party domain must not be silenced if matched by tracker intelligence
-        val telemetrySubPacket = firstPartyPacket.copy(
-            domain = "telemetry.yango.com",
-            sni = "telemetry.yango.com"
-        )
-        val resTelemetry = matcher.evaluatePacket(telemetrySubPacket, firstPartyDomains = hints)
-        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resTelemetry.classification)
+        val resWeather = matcher.evaluatePacket(weatherPacket, firstPartyDomains = weatherHints)
+        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resWeather.classification)
         DynamicAuditManager.stopSession()
+
+        // 2. Known limitation regression: com.yandex.yango infers yandex.com only, NOT yango.com
+        DynamicAuditManager.startSession("com.yandex.yango", "Yango")
+        val yangoHints = DynamicAuditManager.getFirstPartyHints()
+        assertEquals(listOf("yandex.com"), yangoHints)
+
+        val yandexPacket = weatherPacket.copy(domain = "api.yandex.com", sni = "api.yandex.com")
+        val resYandex = matcher.evaluatePacket(yandexPacket, firstPartyDomains = yangoHints)
+        assertEquals(DynamicThreatClassification.FIRST_PARTY, resYandex.classification)
+        assertEquals("First-Party (Inferred)", resYandex.entity)
+
+        val yangoPacket = weatherPacket.copy(domain = "yango.com", sni = "yango.com")
+        val resYango = matcher.evaluatePacket(yangoPacket, firstPartyDomains = yangoHints)
+        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, resYango.classification)
+
+        // Explicit telemetry subdomain on inferred first-party host still goes to tracker evaluation
+        val telemetryYandex = weatherPacket.copy(domain = "telemetry.yandex.com", sni = "telemetry.yandex.com")
+        assertNotEquals(
+            DynamicThreatClassification.FIRST_PARTY,
+            matcher.evaluatePacket(telemetryYandex, firstPartyDomains = yangoHints).classification
+        )
+        DynamicAuditManager.stopSession()
+
+        // 3. Single-feed root-domain hit without tracker keyword stays MEDIUM even with static taint,
+        // while tracker-keyword subdomain or explicit endpoint stays HIGH.
+        val rootSubPacket = weatherPacket.copy(domain = "m.facebook.com", sni = "m.facebook.com")
+        val resRoot = matcher.evaluatePacket(rootSubPacket, staticTaintSources = listOf("GPS Location Data"))
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, resRoot.classification)
+        assertEquals(DynamicThreatLevel.MEDIUM, resRoot.threatLevel)
+        assertTrue(resRoot.reason.contains("domain-level"))
+        assertTrue(resRoot.reason.contains("owner unverified"))
+
+        val kwSubPacket = weatherPacket.copy(domain = "analytics.facebook.com", sni = "analytics.facebook.com")
+        val resKw = matcher.evaluatePacket(kwSubPacket, staticTaintSources = listOf("GPS Location Data"))
+        assertEquals(DynamicThreatLevel.HIGH, resKw.threatLevel)
     }
 }

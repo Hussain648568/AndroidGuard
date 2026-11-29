@@ -150,31 +150,12 @@ object DynamicAuditManager {
         _domainByteStats.value = emptyMap()
         firstPartyHints.clear()
 
-        // Derive first-party domain hints from package segments (e.g. com.yandex.yango -> yandex.com, yango.com, yango.tech)
+        // Derive strict reverse-DNS company domain only (e.g. com.yandex.yango -> yandex.com)
+        // Avoid guessing product segments or app display names to prevent false-negative first-party whitelisting.
         val parts = packageName.lowercase().split(".").filter { it.isNotBlank() }
         val topTlds = setOf("com", "org", "net", "io", "co", "pk", "ru", "tech", "app")
-        val genericTokens = setOf("app", "android", "mobile", "client", "free", "pro", "lite", "beta", "main", "ui", "sdk", "official")
         if (parts.size >= 2 && parts[0] in topTlds) {
             firstPartyHints.add("${parts[1]}.${parts[0]}")
-        }
-        val extraBrandTokens = mutableSetOf<String>()
-        if (parts.size >= 3) {
-            val tail = parts.last()
-            if (tail.length >= 3 && tail !in genericTokens) {
-                extraBrandTokens.add(tail)
-            }
-        }
-        val appSlug = appName.lowercase().replace("[^a-z0-9]".toRegex(), "")
-        if (appSlug.length >= 4 && appSlug !in genericTokens) {
-            extraBrandTokens.add(appSlug)
-        }
-        for (brand in extraBrandTokens) {
-            for (tld in listOf("com", "tech", "io", "net", "app", "org")) {
-                val candidate = "$brand.$tld"
-                if (!firstPartyHints.contains(candidate)) {
-                    firstPartyHints.add(candidate)
-                }
-            }
         }
         _isMonitoring.value = true
     }

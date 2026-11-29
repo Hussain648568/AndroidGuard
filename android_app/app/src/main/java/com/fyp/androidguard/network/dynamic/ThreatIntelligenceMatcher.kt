@@ -179,7 +179,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             )
         }
 
-        // 5. First-Party App Backend (allow explicit telemetry/tracker subdomains to fall through to tracker rules)
+        // 5. First-Party App Backend (Inferred via package reverse-DNS; explicit telemetry subdomains still checked)
         if (domain != null && !isExplicitTrackerSubdomain(domain)) {
             for (fp in firstPartyDomains) {
                 val cleanFp = fp.lowercase()
@@ -189,9 +189,9 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         classification = DynamicThreatClassification.FIRST_PARTY,
                         threatLevel = DynamicThreatLevel.BENIGN,
                         domain = domain,
-                        category = "Application Backend",
-                        entity = "First Party",
-                        reason = "Destination belongs to verified first-party app backend.",
+                        category = "Application Backend (Inferred)",
+                        entity = "First-Party (Inferred)",
+                        reason = "Domain inferred as first-party backend via app package reverse-DNS.",
                         isVerifiedExfiltration = false
                     )
                 }
@@ -215,9 +215,10 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         // 6. Commercial Trackers & Ad Networks (Disconnect.me + EasyPrivacy Suffix Matching)
         if (domain != null) {
             val trackerMatch = matchDomainSuffix(domain)
+            val epMatch = matchSetSuffix(domain, easyprivacySet)
             if (trackerMatch != null) {
-                val (_, meta) = trackerMatch
-                if (isBenignContentCategory(meta.category) && matchSetSuffix(domain, easyprivacySet) == null) {
+                val (matchedKey, meta) = trackerMatch
+                if (isBenignContentCategory(meta.category) && epMatch == null) {
                     return DynamicAuditResult(
                         packet = packet,
                         classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
@@ -233,16 +234,27 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 val displayCategory = if (isBenignContentCategory(meta.category)) "Telemetry / Analytics" else meta.category
                 val isVerified = staticTaintSources.isNotEmpty()
                 val sourceSummary = staticTaintSources.take(2).joinToString(", ")
-                val reasonText = if (isVerified) {
-                    "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
-                } else {
-                    "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
+                val isSingleFeedDomainLevelOnly = isRootDomainKey(matchedKey) && epMatch == null && !hasTrackerKeyword(domain)
+                val effectiveThreatLevel = when {
+                    isSingleFeedDomainLevelOnly -> DynamicThreatLevel.MEDIUM
+                    isVerified -> DynamicThreatLevel.HIGH
+                    else -> DynamicThreatLevel.MEDIUM
+                }
+                val reasonText = when {
+                    isSingleFeedDomainLevelOnly && isVerified ->
+                        "Listed as $displayCategory (domain-level), owner unverified. Correlated static access: $sourceSummary."
+                    isSingleFeedDomainLevelOnly ->
+                        "Listed as $displayCategory (domain-level), owner unverified."
+                    isVerified ->
+                        "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
+                    else ->
+                        "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
                 }
 
                 return DynamicAuditResult(
                     packet = packet,
                     classification = DynamicThreatClassification.COMMERCIAL_TRACKER,
-                    threatLevel = if (isVerified) DynamicThreatLevel.HIGH else DynamicThreatLevel.MEDIUM,
+                    threatLevel = effectiveThreatLevel,
                     domain = domain,
                     category = displayCategory,
                     entity = meta.entity,
@@ -252,7 +264,6 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 )
             }
 
-            val epMatch = matchSetSuffix(domain, easyprivacySet)
             if (epMatch != null) {
                 val isVerified = staticTaintSources.isNotEmpty()
                 val sourceSummary = staticTaintSources.take(2).joinToString(", ")
@@ -314,15 +325,31 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         return null
     }
 
+    private val trackerKeywordTokens = listOf(
+        "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
+        "pixel", "tracking", "tracker", "adservice", "adserver", "adsdk",
+        "doubleclick", "logging", "beacon", "stats"
+    )
+
+    private fun hasTrackerKeyword(domain: String): Boolean {
+        val labels = domain.lowercase().split(".")
+        return labels.any { lbl ->
+            lbl == "ad" || lbl == "ads" ||
+                lbl.startsWith("ad-") || lbl.startsWith("ads-") || lbl.endsWith("-ads") || lbl.startsWith("ads") ||
+                trackerKeywordTokens.any { tok -> lbl.contains(tok) }
+        }
+    }
+
+    private fun isRootDomainKey(key: String): Boolean {
+        val parts = key.lowercase().split(".")
+        return parts.size <= 2 || (parts.size == 3 && parts[1].length <= 3 && parts[2].length == 2)
+    }
+
     private fun isExplicitTrackerSubdomain(domain: String): Boolean {
         val labels = domain.lowercase().split(".")
         if (labels.size < 3) return easyprivacySet.contains(domain)
         val subLabels = labels.dropLast(2)
-        val trackerLabels = setOf(
-            "appmetrica", "telemetry", "metrics", "analytics", "crashlytics",
-            "clck", "mc", "ads", "adservice", "pixel", "tracking", "tracker", "stats"
-        )
-        if (subLabels.any { label -> trackerLabels.any { kw -> label == kw || label.contains("analytics") || label.contains("telemetry") || label.contains("appmetrica") } }) {
+        if (subLabels.any { lbl -> lbl == "ad" || lbl == "ads" || trackerKeywordTokens.any { lbl.contains(it) } }) {
             return true
         }
         return easyprivacySet.contains(domain)

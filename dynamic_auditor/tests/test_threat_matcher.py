@@ -236,3 +236,44 @@ def test_unknown_third_party_with_static_taint_promotion(matcher):
     assert res.threat_level == ThreatLevel.MEDIUM
     assert res.is_verified_exfiltration
     assert res.correlated_static_source == "LocationManager.getLastKnownLocation()"
+
+
+def test_domain_level_unverified_downgrade_and_real_trackers():
+    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+
+    def pkt(dom: str) -> ParsedPacket:
+        return ParsedPacket(
+            protocol=ProtocolType.TCP, src_ip="10.0.0.1", dst_ip="93.158.134.11",
+            src_port=43000, dst_port=443, raw_length=120, payload_length=90, domain=dom, sni=dom
+        )
+
+    # Single-feed root-domain hit without tracker keyword stays MEDIUM with honest wording
+    res_yango = full_matcher.evaluate_packet(
+        pkt("mobileproxy.yango.com"),
+        first_party_domains=["yandex.com"],
+        static_taint_sources=["GPS Location Data"]
+    )
+    assert res_yango.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_yango.threat_level == ThreatLevel.MEDIUM
+    assert "domain-level" in res_yango.reason
+    assert "owner unverified" in res_yango.reason
+
+    # Real trackers (keyword, multi-feed, or explicit tracker subdomain) MUST remain HIGH with static taint
+    for high_dom in [
+        "report.appmetrica.yango.com",
+        "googleads.g.doubleclick.net",
+        "app.adjust.com",
+        "analytics.tiktok.com",
+        "ads.liftoff.io",
+        "mc.yango.com",
+    ]:
+        res_hi = full_matcher.evaluate_packet(pkt(high_dom), static_taint_sources=["GPS Location Data"])
+        assert res_hi.classification == ThreatClassification.COMMERCIAL_TRACKER
+        assert res_hi.threat_level == ThreatLevel.HIGH, f"Expected HIGH for {high_dom}, got {res_hi}"
+
+    # Weather app cannot trust weather.com; Yango cannot trust yango.com (known limitation)
+    assert full_matcher.evaluate_packet(pkt("weather.com"), first_party_domains=["mystudio.com"]).classification != ThreatClassification.FIRST_PARTY
+    res_yx = full_matcher.evaluate_packet(pkt("api.yandex.com"), first_party_domains=["yandex.com"])
+    assert res_yx.classification == ThreatClassification.FIRST_PARTY
+    assert res_yx.entity == "First-Party (Inferred)"
+    assert full_matcher.evaluate_packet(pkt("yango.com"), first_party_domains=["yandex.com"]).classification != ThreatClassification.FIRST_PARTY
