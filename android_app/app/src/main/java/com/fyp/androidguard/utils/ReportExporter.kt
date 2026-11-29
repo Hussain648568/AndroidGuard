@@ -76,7 +76,7 @@ object ReportExporter {
         if (!customReason.isNullOrBlank()) {
             return customReason
         }
-        val outcome = staticReport.tier1_outcome ?: if (tier.contains("FlowDroid")) "success" else "fallback engaged"
+        val outcome = staticReport.tier1_outcome ?: if (tier.contains("FlowDroid")) "success" else "unknown (pre-persistence)"
         val timeout = staticReport.configured_timeout_seconds?.let { "timeout=${it}s" } ?: "timeout=180s"
         val bsCount = staticReport.blind_spots.size
         val isLimited = staticReport.static_coverage == "limited" || bsCount >= 25

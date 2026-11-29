@@ -65,6 +65,10 @@ def test_static_coverage_and_tier1_outcome(tmp_path):
 
     assert classify_tier1_failure(1, stderr="java.lang.OutOfMemoryError: Java heap space") == "OOM"
     assert classify_tier1_failure(0, empty_xml=True) == "crash (empty XML output)"
+    assert (
+        classify_tier1_failure(1, stderr="Exception in thread \"main\" java.lang.RuntimeException: Bad DEX header\n\tat soot.Main.main(Main.java:1)")
+        == 'crash (exit 1: Exception in thread "main" java.lang.RuntimeException: Bad DEX header)'
+    )
 
     rn_apk = tmp_path / "rn_test.apk"
     with zipfile.ZipFile(rn_apk, "w") as zf:

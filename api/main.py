@@ -247,7 +247,8 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                 print(f"[-] FlowDroid timed out ({flowdroid_timeout}s) for job {run_id}.")
                 analysis_jobs[run_id]["stage"] = "FlowDroid timed out. Switching to Fallback Analyzer..."
             except Exception as e:
-                tier1_outcome = f"crash ({e})"
+                detail = f"{type(e).__name__}: {str(e)[:120]}".strip(": ")
+                tier1_outcome = f"crash ({detail})"
                 print(f"[-] FlowDroid exception for job {run_id}: {e}")
                 analysis_jobs[run_id]["stage"] = f"FlowDroid error ({e}). Switching to Fallback Analyzer..."
 

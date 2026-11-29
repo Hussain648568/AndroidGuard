@@ -21,16 +21,31 @@ def inspect_apk_frameworks(apk_path: Optional[str]) -> List[str]:
     return reasons
 
 
+def _extract_failure_reason(stderr: str, stdout: str) -> str:
+    """Extracts a concise, single-line failure reason from FlowDroid stderr/stdout."""
+    lines = [
+        ln.strip() for ln in (stderr + "\n" + stdout).splitlines()
+        if ln.strip()
+        and not ln.strip().startswith("at ")
+        and not ln.strip().startswith("Picked up ")
+    ]
+    for ln in reversed(lines):
+        if any(tok in ln for tok in ("Exception", "Error", "FATAL", "Could not", "Failed", "Invalid")):
+            return ln[:120]
+    return lines[-1][:120] if lines else ""
+
+
 def classify_tier1_failure(returncode: Optional[int], stderr: str = "", stdout: str = "", empty_xml: bool = False) -> str:
-    """Normalizes FlowDroid Tier-1 failure mode into OOM / timeout / crash."""
+    """Normalizes FlowDroid Tier-1 failure mode into OOM / timeout / crash+reason."""
     combined = f"{stderr}\n{stdout}"
     if "OutOfMemoryError" in combined or "GC overhead limit exceeded" in combined or "Java heap space" in combined:
         return "OOM"
     if empty_xml and returncode == 0:
         return "crash (empty XML output)"
+    reason = _extract_failure_reason(stderr, stdout)
     if returncode is not None and returncode != 0:
-        return f"crash (exit {returncode})"
-    return "crash"
+        return f"crash (exit {returncode}: {reason})" if reason else f"crash (exit {returncode})"
+    return f"crash ({reason})" if reason else "crash"
 
 
 def assess_static_coverage(
