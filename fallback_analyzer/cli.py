@@ -7,10 +7,62 @@ from fallback_analyzer.smali_extractor import SmaliExtractor
 from fallback_analyzer.susi_loader import SusiLoader
 from fallback_analyzer.manifest import ManifestParser
 from fallback_analyzer.scanner import Scanner
+from fallback_analyzer.dex_scanner import DexScanner
 from fallback_analyzer.linker import Linker
 from fallback_analyzer.scorer import Scorer
 from fallback_analyzer.reporter import Reporter
 from fallback_analyzer.permission_mapper import PermissionMapper
+
+
+def _collect_via_dex(apk_path: str, loader: SusiLoader, workers: int):
+    """Fast zero-disk path scanning binary AndroidManifest.xml and classes*.dex in memory."""
+    man_parser = ManifestParser()
+    manifest_data = man_parser.parse_apk(apk_path)
+    if manifest_data is None or not manifest_data.package_name:
+        return None
+
+    dex_scanner = DexScanner(
+        loader.sources,
+        loader.sinks,
+        loader.secondary_sources,
+        loader.secondary_sinks,
+    )
+    results, dex_count = dex_scanner.scan_apk(apk_path, workers=workers)
+    if dex_count == 0:
+        return None
+
+    hits = [r for r in results if r["type"] == "hit"]
+    blind_spots = [r for r in results if r["type"] == "flag"]
+    print(f"[+] Direct DEX scan completed ({dex_count} DEX files).")
+    return manifest_data, hits, blind_spots
+
+
+def _collect_via_smali(apk_path: str, loader: SusiLoader, workers: int):
+    """Legacy Smali disassembly fallback via apktool when direct DEX parsing is unavailable."""
+    print(f"[*] Extracting {apk_path} via apktool...")
+    extractor = SmaliExtractor()
+    with tempfile.TemporaryDirectory() as temp_out:
+        ext_res = extractor.extract(apk_path, temp_out)
+        if ext_res.success:
+            print(f"[+] Extracted to {temp_out}")
+        else:
+            print(f"[-] Extraction failed: {ext_res.error_message}")
+            return None
+
+        print("[*] Parsing AndroidManifest.xml...")
+        manifest_path = os.path.join(temp_out, "AndroidManifest.xml")
+        manifest_data = ManifestParser().parse(manifest_path)
+
+        print(f"[*] Scanning Smali files with {workers} workers...")
+        scanner = Scanner(loader.sources, loader.sinks, loader.secondary_sources, loader.secondary_sinks)
+        hits = []
+        blind_spots = []
+        for result in scanner.scan_directories(ext_res.smali_roots, workers=workers):
+            if result["type"] == "hit":
+                hits.append(result)
+            elif result["type"] == "flag":
+                blind_spots.append(result)
+        return manifest_data, hits, blind_spots
 
 def main():
     parser = argparse.ArgumentParser(description="Fallback Static Analyzer for Android")
@@ -40,53 +92,38 @@ def main():
     perm_mapper = PermissionMapper()
     perm_mapper.load_axplorer_files([args.axplorer_framework, args.axplorer_sdk])
     
-    # 3. Extract APK
-    print(f"[*] Extracting {args.apk}...")
-    extractor = SmaliExtractor()
-    with tempfile.TemporaryDirectory() as temp_out:
-        ext_res = extractor.extract(args.apk, temp_out)
-        if ext_res.success:
-            print(f"[+] Extracted to {temp_out}")
-        else:
-            print(f"[-] Extraction failed: {ext_res.error_message}")
+    # 3-5. Fast zero-disk DEX + AXML scan (falls back to apktool Smali extraction if needed)
+    print(f"[*] Scanning {args.apk} (in-memory DEX/AXML engine, {args.workers} workers)...")
+    collected = None
+    try:
+        collected = _collect_via_dex(args.apk, loader, args.workers)
+    except Exception as exc:
+        print(f"[!] Direct DEX scan failed ({exc}); falling back to apktool Smali extraction...")
+
+    if collected is None:
+        collected = _collect_via_smali(args.apk, loader, args.workers)
+        if collected is None:
             return
-            
-        # 4. Parse Manifest
-        print("[*] Parsing AndroidManifest.xml...")
-        manifest_path = os.path.join(temp_out, "AndroidManifest.xml")
-        man_parser = ManifestParser()
-        manifest_data = man_parser.parse(manifest_path)
-        print(f"    - Package: {manifest_data.package_name}")
-        print(f"    - Permissions found: {len(manifest_data.permissions)}")
-        
-        # 5. Scan
-        print(f"[*] Scanning Smali files with {args.workers} workers...")
-        scanner = Scanner(loader.sources, loader.sinks, loader.secondary_sources, loader.secondary_sinks)
-        
-        hits = []
-        blind_spots = []
-        for result in scanner.scan_directories(ext_res.smali_roots, workers=args.workers):
-            if result["type"] == "hit":
-                hits.append(result)
-            elif result["type"] == "flag":
-                blind_spots.append(result)
-                
-        print(f"[+] Found {len(hits)} source/sink hits and {len(blind_spots)} blind spot indicators.")
-        
-        # 6. Link
-        print("[*] Linking sources and sinks...")
-        linker = Linker(manifest_data, perm_mapper)
-        findings = linker.link(hits)
-        
-        # 7. Score
-        print("[*] Scoring findings...")
-        scorer = Scorer()
-        scored = scorer.score(findings)
-        
-        # 8. Report
-        reporter = Reporter(args.apk, args.out)
-        reporter.generate_report(scored, blind_spots)
-        
+
+    manifest_data, hits, blind_spots = collected
+    print(f"    - Package: {manifest_data.package_name}")
+    print(f"    - Permissions found: {len(manifest_data.permissions)}")
+    print(f"[+] Found {len(hits)} source/sink hits and {len(blind_spots)} blind spot indicators.")
+
+    # 6. Link
+    print("[*] Linking sources and sinks...")
+    linker = Linker(manifest_data, perm_mapper)
+    findings = linker.link(hits)
+
+    # 7. Score
+    print("[*] Scoring findings...")
+    scorer = Scorer()
+    scored = scorer.score(findings)
+
+    # 8. Report
+    reporter = Reporter(args.apk, args.out)
+    reporter.generate_report(scored, blind_spots)
+
     print(f"[*] Done in {time.time() - start_time:.2f} seconds.")
 
 if __name__ == "__main__":
