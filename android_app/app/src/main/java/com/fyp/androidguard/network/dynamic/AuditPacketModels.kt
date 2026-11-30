@@ -69,6 +69,7 @@ data class ThreatIntelligenceCatalog(
     @SerializedName("generated_at") val generatedAt: String,
     @SerializedName("trackers") val trackers: Map<String, TrackerMetadata>,
     @SerializedName("easyprivacy_domains") val easyprivacyDomains: List<String>? = emptyList(),
+    @SerializedName("benign_cdn_domains") val benignCdnDomains: List<String>? = emptyList(),
     @SerializedName("dynamic_dns_suffixes") val dynamicDnsSuffixes: List<String>,
     @SerializedName("exfiltration_bins") val exfiltrationBins: List<String>,
     @SerializedName("suspicious_ports") val suspiciousPorts: List<Int>,

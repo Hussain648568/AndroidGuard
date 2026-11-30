@@ -129,9 +129,10 @@ object ReportExporter {
         criticalCount: Int,
         confirmedCount: Int,
         correlatedCount: Int,
-        hasStaticCorrelation: Boolean
+        hasStaticCorrelation: Boolean,
+        hasOnlyGenericStaticSources: Boolean = false
     ): String {
-        return when {
+        val core = when {
             confirmedCount > 0 ->
                 "Confirmed Privacy Leak: $appName transmitted sensitive personal/device data over unencrypted HTTP ($confirmedCount confirmed leak(s)), alongside $trackerCount ad/tracking network(s)."
             correlatedCount > 0 ->
@@ -142,11 +143,16 @@ object ReportExporter {
                 "Advertising & Analytics Detected: $appName connected to $trackerCount tracking/ad network(s) across $endpointCount total server(s). No confirmed cleartext PII leaks or correlated code risks were observed."
             else ->
                 "Good Privacy Posture: $appName only communicated with $endpointCount normal app or content delivery server(s), with 0 tracking networks or high-risk connections observed."
-        } + if (hasStaticCorrelation && confirmedCount == 0 && correlatedCount == 0) {
-            " Cross-checked against static code scan (no privacy-to-network paths correlated with runtime traffic)."
-        } else {
-            ""
         }
+        val suffix = when {
+            confirmedCount > 0 || correlatedCount > 0 -> ""
+            hasStaticCorrelation && hasOnlyGenericStaticSources ->
+                " Static code paths exist but sources are generic (no sensitive privacy data correlated with runtime traffic)."
+            hasStaticCorrelation ->
+                " Cross-checked against static code scan (no privacy-to-network paths correlated with runtime traffic)."
+            else -> ""
+        }
+        return core + suffix
     }
 
     fun shareReportText(context: Context, appName: String, report: AnalysisReport) {
@@ -206,8 +212,8 @@ object ReportExporter {
         sb.appendLine("=========================================")
         sb.appendLine("Application: ${session.appName} (${session.packageName})")
         sb.appendLine("Session Date: $dateStr")
-        sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, confirmedCount, correlatedCount, false)}")
-        sb.appendLine("External Servers: $uniqueCount | Trackers: $trackerCount | Listed, owner unverified: $ownerUnverifiedCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
+        sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, confirmedCount, correlatedCount, false, false)}")
+        sb.appendLine("External Servers: $uniqueCount | Trackers: $trackerCount | Unclassified (owner unverified): $ownerUnverifiedCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
         sb.appendLine("Traffic Volume: Sent ${formatBytes(session.totalBytesSent)} / Received ${formatBytes(session.totalBytesReceived)}")
         sb.appendLine()
         sb.appendLine("EXTERNAL SERVERS CONTACTED ($uniqueCount Unique):")
@@ -215,10 +221,17 @@ object ReportExporter {
 
         session.flows.take(25).forEach { flow ->
             val riskTag = riskTagForFlow(flow)
+            val otherUploads = session.flows.filter { it !== flow }.map { it.bytesSent }
+            val highUploadNote = if (com.fyp.androidguard.network.dynamic.ThreatIntelligenceMatcher.isHighUploadUnclassified(flow.bytesSent, flow.isOwnerUnverified, otherUploads)) {
+                "Unclassified, high upload volume: review manually"
+            } else null
             sb.appendLine("[${friendlyLevelTag(flow)}]$riskTag ${flow.domain}")
             sb.appendLine("  Company/Type: ${flow.entity} (${flow.category}) | Sent ${formatBytes(flow.bytesSent)} / Recv ${formatBytes(flow.bytesReceived)}")
             if (flow.reason.isNotBlank()) {
                 sb.appendLine("  What this means: ${flow.reason}")
+            }
+            if (highUploadNote != null) {
+                sb.appendLine("  Note: $highUploadNote")
             }
             if (!flow.correlatedStaticSource.isNullOrBlank()) {
                 sb.appendLine("  Privacy Data Accessed: ${flow.correlatedStaticSource}")
@@ -455,7 +468,8 @@ object ReportExporter {
                 criticalCount = criticalCount,
                 confirmedCount = confirmedCount,
                 correlatedCount = correlatedCount,
-                hasStaticCorrelation = (staticReport != null)
+                hasStaticCorrelation = (staticReport != null),
+                hasOnlyGenericStaticSources = DynamicAuditManager.hasOnlyGenericStaticSources(staticReport)
             )
             val verdictLines = wrapText(verdictText, 84)
 
@@ -482,7 +496,7 @@ object ReportExporter {
             }
             boxY += 4f
             canvas.drawText(
-                "External Servers: $uniqueEndpointsCount | Trackers: $trackerCount | Listed, owner unverified: $ownerUnverifiedCount | Data: Sent ${formatBytes(dynamicSession.totalBytesSent)} / Recv ${formatBytes(dynamicSession.totalBytesReceived)}",
+                "External Servers: $uniqueEndpointsCount | Trackers: $trackerCount | Unclassified (owner unverified): $ownerUnverifiedCount | Data: Sent ${formatBytes(dynamicSession.totalBytesSent)} / Recv ${formatBytes(dynamicSession.totalBytesReceived)}",
                 48f, boxY, boldPaint
             )
             boxY += 16f
@@ -508,11 +522,16 @@ object ReportExporter {
 
             flows.take(35).forEach { flow ->
                 val reasonLines = wrapText(flow.reason, 82)
+                val otherUploads = flows.filter { it !== flow }.map { it.bytesSent }
+                val highUploadNote = if (com.fyp.androidguard.network.dynamic.ThreatIntelligenceMatcher.isHighUploadUnclassified(flow.bytesSent, flow.isOwnerUnverified, otherUploads)) {
+                    "Unclassified, high upload volume: review manually"
+                } else null
+                val noteLines = if (highUploadNote != null) wrapText(highUploadNote, 82) else emptyList()
                 val taintLines = if (!flow.correlatedStaticSource.isNullOrBlank()) {
                     wrapText("Linked App Data Access: ${flow.correlatedStaticSource}", 82)
                 } else emptyList()
 
-                val needed = 34f + (reasonLines.size * 12f) + (taintLines.size * 12f)
+                val needed = 34f + ((reasonLines.size + noteLines.size + taintLines.size) * 12f)
                 ensureSpace(needed)
 
                 val badgeColor = when (flow.threatLevel) {
@@ -537,6 +556,13 @@ object ReportExporter {
                 for (rLine in reasonLines) {
                     canvas.drawText(rLine, 50f, y, subtitlePaint)
                     y += 12f
+                }
+                if (noteLines.isNotEmpty()) {
+                    val notePaint = Paint(boldPaint).apply { color = Color.rgb(230, 81, 0) }
+                    for (nLine in noteLines) {
+                        canvas.drawText(nLine, 50f, y, notePaint)
+                        y += 12f
+                    }
                 }
                 if (taintLines.isNotEmpty()) {
                     val taintPaint = Paint(textPaint).apply { color = Color.rgb(183, 28, 28) }

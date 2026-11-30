@@ -288,4 +288,123 @@ def test_own_brand_cap_sensitivity_and_content_override():
 
     res_files = full_matcher.evaluate_packet(pkt("app.adjust.com"), static_taint_sources=["Device Files & Storage"])
     assert res_files.threat_level == ThreatLevel.LOW
-    assert res_files.correlated_risk
+    assert not res_files.correlated_risk
+    assert res_files.correlated_static_source is None
+
+
+def test_token_level_keyword_matching():
+    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+
+    def pkt(dom: str) -> ParsedPacket:
+        return ParsedPacket(
+            protocol=ProtocolType.TCP, src_ip="10.0.0.1", dst_ip="142.250.1.1",
+            src_port=43100, dst_port=443, raw_length=120, payload_length=90, domain=dom, sni=dom
+        )
+
+    res_issue = full_matcher.evaluate_packet(pkt("issuetracker.google.com"), static_taint_sources=["GPS Location Data"])
+    assert res_issue.classification == ThreatClassification.UNKNOWN_THIRD_PARTY
+    assert res_issue.threat_level == ThreatLevel.LOW
+    assert res_issue.category == "Content / Cloud Service"
+    assert not res_issue.correlated_risk
+
+    for tracked in ("report.appmetrica.yandex.net", "ads.vungle.com", "firebase-settings.crashlytics.com"):
+        res_tr = full_matcher.evaluate_packet(pkt(tracked))
+        assert res_tr.classification == ThreatClassification.COMMERCIAL_TRACKER
+
+
+def test_brand_token_first_party_inference():
+    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+
+    def pkt(dom: str) -> ParsedPacket:
+        return ParsedPacket(
+            protocol=ProtocolType.TCP, src_ip="10.0.0.1", dst_ip="52.1.2.3",
+            src_port=43200, dst_port=443, raw_length=120, payload_length=90, domain=dom, sni=dom
+        )
+
+    res_indriver = full_matcher.evaluate_packet(
+        pkt("api-gw-cf.sa.apse1.aws.indriverapp.com"),
+        package_name="sinet.startup.inDriver",
+        app_label="inDrive",
+    )
+    assert res_indriver.classification == ThreatClassification.FIRST_PARTY
+    assert res_indriver.threat_level == ThreatLevel.BENIGN
+    assert res_indriver.entity == "First-Party (Inferred)"
+
+    res_samsung = full_matcher.evaluate_packet(
+        pkt("vas.samsungapps.com"),
+        package_name="com.samsung.android.calendar",
+        app_label="Calendar",
+    )
+    assert res_samsung.classification == ThreatClassification.FIRST_PARTY
+    assert res_samsung.threat_level == ThreatLevel.BENIGN
+
+    res_yt_ad = full_matcher.evaluate_packet(
+        pkt("doubleclick.net"),
+        first_party_domains=["google.com"],
+        package_name="com.google.android.youtube",
+        app_label="YouTube",
+    )
+    assert res_yt_ad.classification == ThreatClassification.COMMERCIAL_TRACKER
+
+    res_example = full_matcher.evaluate_packet(
+        pkt("example.com"),
+        package_name="com.example.app",
+        app_label="Example",
+    )
+    assert res_example.classification != ThreatClassification.FIRST_PARTY
+
+
+def test_v13_catalog_seeds_and_cdn_categories():
+    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+
+    def pkt(dom: str) -> ParsedPacket:
+        return ParsedPacket(
+            protocol=ProtocolType.TCP, src_ip="10.0.0.1", dst_ip="198.51.100.2",
+            src_port=43300, dst_port=443, raw_length=120, payload_length=90, domain=dom, sni=dom
+        )
+
+    # 1. Mobile attribution tracker seed
+    res_af = full_matcher.evaluate_packet(pkt("jn8dkc.launches.appsflyersdk.com"))
+    assert res_af.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_af.threat_level == ThreatLevel.MEDIUM
+    assert res_af.category == "Analytics"
+
+    # 2. Ad-tech advertising seed
+    res_adk = full_matcher.evaluate_packet(pkt("impression-eu.adikteev.com"))
+    assert res_adk.classification == ThreatClassification.COMMERCIAL_TRACKER
+    assert res_adk.threat_level == ThreatLevel.MEDIUM
+    assert res_adk.category == "Advertising"
+
+    # 3. Public JS/CSS library CDNs
+    for lib_cdn in ("code.jquery.com", "cdnjs.cloudflare.com", "unpkg.com", "cdn.jsdelivr.net"):
+        res_lib = full_matcher.evaluate_packet(pkt(lib_cdn))
+        assert res_lib.classification == ThreatClassification.UNKNOWN_THIRD_PARTY
+        assert res_lib.threat_level == ThreatLevel.LOW
+        assert not res_lib.correlated_risk
+
+    # 4. Media / image delivery CDNs (subdomain suffix matching)
+    for media_cdn in ("images-eu.ssl-images-amazon.com", "occ-0-2186-2164.1.nflxso.net"):
+        res_med = full_matcher.evaluate_packet(pkt(media_cdn))
+        assert res_med.classification == ThreatClassification.UNKNOWN_THIRD_PARTY
+        assert res_med.threat_level == ThreatLevel.LOW
+        assert not res_med.correlated_risk
+
+
+def test_high_upload_unclassified_heuristic():
+    assert ThreatMatcher.is_high_upload_unclassified(
+        bytes_sent=420_000,
+        is_owner_unverified=True,
+        other_bytes_sent=[1_100, 2_700, 3_900, 10_800, 29_900],
+    )
+    # Normal <100 KB upload is never flagged
+    assert not ThreatMatcher.is_high_upload_unclassified(
+        bytes_sent=32_800,
+        is_owner_unverified=True,
+        other_bytes_sent=[1_800, 3_000, 5_900],
+    )
+    # Verified tracker is never flagged as unclassified high-upload
+    assert not ThreatMatcher.is_high_upload_unclassified(
+        bytes_sent=420_000,
+        is_owner_unverified=False,
+        other_bytes_sent=[1_800, 3_000, 5_900],
+    )

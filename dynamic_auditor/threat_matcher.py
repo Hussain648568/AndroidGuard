@@ -70,12 +70,7 @@ class ThreatMatcher:
         self.dynamic_dns_suffixes: List[str] = []
         self.exfiltration_bins: List[str] = []
         self.suspicious_ports: Set[int] = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
-        self.benign_cdn_domains: Set[str] = {
-            "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
-            "lh3.googleusercontent.com", "lh4.googleusercontent.com",
-            "lh5.googleusercontent.com", "lh6.googleusercontent.com",
-            "redirector.gvt1.com", "redirector.gvt1-cn.com"
-        }
+        self.benign_cdn_domains: Set[str] = set()
 
         if dataset_path and os.path.exists(dataset_path):
             if dataset_path.endswith(".json"):
@@ -91,6 +86,7 @@ class ThreatMatcher:
                 data = json.load(f)
             self.trackers = data.get("trackers", {})
             self.easyprivacy = set(data.get("easyprivacy_domains", []))
+            self.benign_cdn_domains = {d.lower() for d in data.get("benign_cdn_domains", [])}
             self.malware_c2 = set(data.get("malware_c2_domains", []))
             self.dynamic_dns_suffixes = data.get("dynamic_dns_suffixes", [])
             self.exfiltration_bins = data.get("exfiltration_bins", [])
@@ -110,6 +106,12 @@ class ThreatMatcher:
                 self.easyprivacy = {row[0] for row in cur.fetchall()}
             except sqlite3.OperationalError:
                 self.easyprivacy = set()
+
+            try:
+                cur.execute("SELECT domain FROM benign_cdns")
+                self.benign_cdn_domains = {row[0].lower() for row in cur.fetchall()}
+            except sqlite3.OperationalError:
+                self.benign_cdn_domains = set()
 
             cur.execute("SELECT domain FROM malware_c2")
             self.malware_c2 = {row[0] for row in cur.fetchall()}
@@ -148,21 +150,33 @@ class ThreatMatcher:
             "webhook.site", "requestcatcher.com", "pipedream.net", "beeceptor.com"
         ]
         self.suspicious_ports = {21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337}
+        self.benign_cdn_domains = {
+            "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
+            "lh3.googleusercontent.com", "redirector.gvt1.com",
+        }
 
-    _TRACKER_KEYWORD_TOKENS = (
-        "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
+    _TRACKER_EXACT_TOKENS = frozenset({
+        "ad", "ads", "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
         "pixel", "tracking", "tracker", "adservice", "adserver", "adsdk",
         "doubleclick", "logging", "beacon", "stats",
+    })
+    _TRACKER_SUFFIXES = (
+        "appmetrica", "crashlytics", "doubleclick", "adservice", "adserver", "adsdk",
     )
 
     @classmethod
-    def _has_tracker_keyword(cls, domain: str) -> bool:
-        for lbl in domain.lower().split("."):
-            if lbl in ("ad", "ads") or lbl.startswith("ad-") or lbl.startswith("ads-") or lbl.endswith("-ads") or lbl.startswith("ads"):
-                return True
-            if any(tok in lbl for tok in cls._TRACKER_KEYWORD_TOKENS):
+    def _label_has_tracker_token(cls, label: str) -> bool:
+        import re
+        for tok in re.split(r"[-_]", label.lower()):
+            if not tok:
+                continue
+            if tok in cls._TRACKER_EXACT_TOKENS or tok.endswith(cls._TRACKER_SUFFIXES):
                 return True
         return False
+
+    @classmethod
+    def _has_tracker_keyword(cls, domain: str) -> bool:
+        return any(cls._label_has_tracker_token(lbl) for lbl in domain.lower().split("."))
 
     @staticmethod
     def _is_root_domain_key(key: str) -> bool:
@@ -174,9 +188,8 @@ class ThreatMatcher:
         if len(labels) < 3:
             return domain.lower() in self.easyprivacy
         sub_labels = labels[:-2]
-        for lbl in sub_labels:
-            if lbl in ("ad", "ads") or any(tok in lbl for tok in self._TRACKER_KEYWORD_TOKENS):
-                return True
+        if any(self._label_has_tracker_token(lbl) for lbl in sub_labels):
+            return True
         return domain.lower() in self.easyprivacy
 
     def _match_domain_suffix(self, domain: str, catalog: Dict[str, Dict[str, str]]) -> Optional[Tuple[str, Dict[str, str]]]:
@@ -207,6 +220,15 @@ class ThreatMatcher:
         "for", "and", "inc", "ltd", "llc", "dev", "studio", "apps", "tech",
     })
 
+    _BRAND_EXTRA_STOPLIST = frozenset({
+        "startup", "google", "apple", "amazon", "microsoft", "meta", "facebook",
+        "yahoo", "example", "sample", "demo", "test", "testing", "dummy",
+        "calendar", "compass", "viewer", "browser", "player", "reader",
+        "manager", "helper", "weather", "camera", "gallery", "music",
+        "video", "media", "cloud", "server", "service", "services", "online",
+        "store", "shop", "tools", "local", "localhost", "global", "smart", "digital",
+    })
+
     @classmethod
     def _extract_app_identity_tokens(cls, package_name: Optional[str], app_label: Optional[str]) -> Set[str]:
         import re
@@ -219,14 +241,39 @@ class ThreatMatcher:
                     tokens.add(tok)
         return tokens
 
+    @classmethod
+    def _extract_brand_tokens(cls, package_name: Optional[str], app_label: Optional[str]) -> Set[str]:
+        import re
+        tokens: Set[str] = set()
+        for raw in (package_name, app_label):
+            if not raw:
+                continue
+            for tok in re.split(r"[^a-z0-9]+", raw.lower()):
+                if len(tok) >= 5 and tok not in cls._GENERIC_TOKENS and tok not in cls._BRAND_EXTRA_STOPLIST:
+                    tokens.add(tok)
+        return tokens
+
     @staticmethod
     def _extract_registrable_label(matched_key: str) -> str:
         parts = matched_key.lower().split(".")
         if len(parts) <= 2:
             return parts[0] if parts else ""
-        if len(parts) == 3 and len(parts[1]) <= 3 and len(parts[2]) == 2:
-            return parts[0]
+        if len(parts) >= 3 and len(parts[-2]) <= 3 and len(parts[-1]) == 2:
+            return parts[-3]
         return parts[-2]
+
+    @staticmethod
+    def _has_identified_sensitive_source(sources: List[str]) -> bool:
+        """True only when static sources include an identified sensitive API (not files-only generic I/O)."""
+        for src in sources:
+            low = src.lower()
+            if not ("file" in low and "storage" in low):
+                return True
+        return False
+
+    @staticmethod
+    def _filter_identified_sources(sources: List[str]) -> List[str]:
+        return [s for s in sources if not ("file" in s.lower() and "storage" in s.lower())]
 
     @staticmethod
     def _classify_source_sensitivity(sources: List[str]) -> ThreatLevel:
@@ -247,6 +294,20 @@ class ThreatMatcher:
             if any(k in low for k in med_kw) or ("file" not in low and "storage" not in low):
                 has_med = True
         return ThreatLevel.MEDIUM if has_med else ThreatLevel.LOW
+
+    # Chosen heuristic (not an industry standard): flag unclassified flows uploading >=100 KB and >=5x median of peer hosts
+    HIGH_UPLOAD_MIN_BYTES = 100 * 1024
+    HIGH_UPLOAD_MEDIAN_MULTIPLIER = 5
+
+    @classmethod
+    def is_high_upload_unclassified(cls, bytes_sent: int, is_owner_unverified: bool, other_bytes_sent: List[int]) -> bool:
+        if not is_owner_unverified or bytes_sent < cls.HIGH_UPLOAD_MIN_BYTES or not other_bytes_sent:
+            return False
+        sorted_others = sorted(other_bytes_sent)
+        mid = len(sorted_others) // 2
+        median_other = sorted_others[mid]
+        threshold = max(cls.HIGH_UPLOAD_MIN_BYTES, cls.HIGH_UPLOAD_MEDIAN_MULTIPLIER * max(1, median_other))
+        return bytes_sent >= threshold
 
     def _is_dns_tunneling(self, domain: str, packet: ParsedPacket) -> Optional[str]:
         """
@@ -278,6 +339,10 @@ class ThreatMatcher:
         domain = packet.domain.lower() if packet.domain else None
         first_party = [d.lower() for d in (first_party_domains or [])]
         static_sources = static_taint_sources or []
+        has_identified_sensitive = self._has_identified_sensitive_source(static_sources)
+        identified_sources = self._filter_identified_sources(static_sources)
+        identified_summary = ", ".join(identified_sources[:2])
+        first_identified = identified_sources[0] if identified_sources else None
 
         # 1. Check for Active Malware / C2 Domain
         if domain:
@@ -289,8 +354,8 @@ class ThreatMatcher:
                     category="Malware C2",
                     entity="Abuse.ch / URLhaus",
                     reason="Destination matches confirmed active malware Command & Control infrastructure.",
-                    correlated_risk=bool(static_sources),
-                    correlated_static_source=static_sources[0] if static_sources else None
+                    correlated_risk=has_identified_sensitive,
+                    correlated_static_source=first_identified
                 )
 
         # 2. Check for Dynamic DNS & Fast-Flux Tunneling Infrastructure (Attacker Sinks)
@@ -304,8 +369,8 @@ class ThreatMatcher:
                         category="Dynamic DNS / Tunneling",
                         entity="Free/Disposable Host",
                         reason=f"Destination utilizes dynamic DNS/tunneling service ({ddns}), characteristic of attacker exfiltration.",
-                        correlated_risk=bool(static_sources),
-                        correlated_static_source=static_sources[0] if static_sources else None
+                        correlated_risk=has_identified_sensitive,
+                        correlated_static_source=first_identified
                     )
 
             for bin_domain in self.exfiltration_bins:
@@ -317,8 +382,8 @@ class ThreatMatcher:
                         category="Exfiltration Webhook Bin",
                         entity="Disposable Collector",
                         reason=f"Destination uses out-of-band request collector ({bin_domain}) commonly employed for data theft.",
-                        correlated_risk=bool(static_sources),
-                        correlated_static_source=static_sources[0] if static_sources else None
+                        correlated_risk=has_identified_sensitive,
+                        correlated_static_source=first_identified
                     )
 
         # 2b. Check DNS Tunneling Heuristic (chosen thresholds: label > 50 or domain > 100)
@@ -327,13 +392,13 @@ class ThreatMatcher:
             if tunnel_reason:
                 return ThreatMatchResult(
                     classification=ThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
-                    threat_level=ThreatLevel.CRITICAL if static_sources else ThreatLevel.HIGH,
+                    threat_level=ThreatLevel.CRITICAL if has_identified_sensitive else ThreatLevel.HIGH,
                     domain=domain,
                     category="DNS Exfiltration / Tunneling",
                     entity="Protocol Anomaly",
                     reason=tunnel_reason,
-                    correlated_risk=bool(static_sources),
-                    correlated_static_source=static_sources[0] if static_sources else None
+                    correlated_risk=has_identified_sensitive,
+                    correlated_static_source=first_identified
                 )
 
         # 3. Check for Raw IP Socket Connections on Suspicious Backdoor Ports
@@ -345,8 +410,8 @@ class ThreatMatcher:
                 category="Raw IP Socket",
                 entity=f"Port {packet.dst_port}",
                 reason=f"Application connects directly to raw IP address {packet.dst_ip}:{packet.dst_port} bypassing standard domain resolution.",
-                correlated_risk=bool(static_sources),
-                correlated_static_source=static_sources[0] if static_sources else None
+                correlated_risk=has_identified_sensitive,
+                correlated_static_source=first_identified
             )
 
         # 4. Check for Plaintext HTTP Transmission of Sensitive PII
@@ -359,8 +424,8 @@ class ThreatMatcher:
                 category="Unencrypted PII Leak",
                 entity=packet.http_host or "Plaintext Server",
                 reason=f"Cleartext HTTP request exposes sensitive PII indicators ({pii_list_str}) vulnerable to MITM interception.",
-                correlated_risk=bool(static_sources),
-                correlated_static_source=static_sources[0] if static_sources else packet.detected_pii[0]
+                correlated_risk=has_identified_sensitive,
+                correlated_static_source=first_identified or packet.detected_pii[0]
             )
 
         # 5. Check First-Party Whitelist (Inferred via package reverse-DNS)
@@ -377,15 +442,15 @@ class ThreatMatcher:
                         correlated_risk=False
                     )
 
-        # 5b. Benign Static Font / Image / System Asset CDNs
-        if domain and domain in self.benign_cdn_domains:
+        # 5b. Benign Static Font / Image / Library / Media CDNs (catalog-loaded, suffix-matched)
+        if domain and not self._has_tracker_keyword(domain) and self._match_set_suffix(domain, self.benign_cdn_domains):
             return ThreatMatchResult(
                 classification=ThreatClassification.UNKNOWN_THIRD_PARTY,
                 threat_level=ThreatLevel.LOW,
                 domain=domain,
                 category="Static Asset / Font CDN",
                 entity="Content Delivery",
-                reason="Fetches standard fonts, images, or app media assets.",
+                reason="Fetches standard fonts, images, libraries, or media assets.",
                 correlated_risk=False
             )
 
@@ -395,13 +460,12 @@ class ThreatMatcher:
             ep_match = self._match_set_suffix(domain, self.easyprivacy)
             sensitivity = self._classify_source_sensitivity(static_sources)
             has_static_taint = bool(static_sources)
-            source_summary = ", ".join(static_sources[:2])
+            has_kw = self._has_tracker_keyword(domain)
 
             if tracker_match:
                 matched_domain, meta = tracker_match
                 category = meta.get("category", "Tracking")
                 entity = meta.get("entity", "Third Party")
-                has_kw = self._has_tracker_keyword(domain)
 
                 if category.lower() == "content" and not ep_match and not has_kw:
                     return ThreatMatchResult(
@@ -440,8 +504,8 @@ class ThreatMatcher:
 
                 effective_level = ThreatLevel.MEDIUM if not has_static_taint else sensitivity
                 reason_text = (
-                    f"Correlated risk: App code accesses {source_summary} toward a network sink and contacted {entity} ({display_category})."
-                    if has_static_taint else
+                    f"Correlated risk: App code accesses {identified_summary} toward a network sink and contacted {entity} ({display_category})."
+                    if has_identified_sensitive else
                     f"Contacts {entity} {display_category.lower()} network (commonly used for ads or analytics)."
                 )
 
@@ -452,13 +516,13 @@ class ThreatMatcher:
                     category=display_category,
                     entity=entity,
                     reason=reason_text,
-                    correlated_risk=has_static_taint,
-                    correlated_static_source=source_summary if has_static_taint else None
+                    correlated_risk=has_identified_sensitive,
+                    correlated_static_source=identified_summary if has_identified_sensitive else None
                 )
 
             if ep_match:
                 effective_level = ThreatLevel.MEDIUM if not has_static_taint else sensitivity
-                reason_suffix = f" Correlated code access: {source_summary}." if has_static_taint else ""
+                reason_suffix = f" Correlated code access: {identified_summary}." if has_identified_sensitive else ""
                 return ThreatMatchResult(
                     classification=ThreatClassification.COMMERCIAL_TRACKER,
                     threat_level=effective_level,
@@ -466,8 +530,22 @@ class ThreatMatcher:
                     category="Privacy / Telemetry",
                     entity="EasyPrivacy Filter",
                     reason=f"Known tracking/telemetry domain via EasyPrivacy ({ep_match}).{reason_suffix}",
-                    correlated_risk=has_static_taint,
-                    correlated_static_source=source_summary if has_static_taint else None
+                    correlated_risk=has_identified_sensitive,
+                    correlated_static_source=identified_summary if has_identified_sensitive else None
+                )
+
+            # 6b. Brand-token First-Party Inference (applied ONLY after tracker feeds so trackers always win)
+            brand_tokens = self._extract_brand_tokens(package_name, app_label)
+            domain_reg_label = self._extract_registrable_label(domain)
+            if not has_kw and brand_tokens and domain_reg_label and any(tok in domain_reg_label for tok in brand_tokens):
+                return ThreatMatchResult(
+                    classification=ThreatClassification.FIRST_PARTY,
+                    threat_level=ThreatLevel.BENIGN,
+                    domain=domain,
+                    category="Application Backend (Inferred)",
+                    entity="First-Party (Inferred)",
+                    reason="Domain matched distinctive brand token from app package or label.",
+                    correlated_risk=False
                 )
 
         # 7. Unclassified External Host (no CORRELATED RISK tag and owner unverified)

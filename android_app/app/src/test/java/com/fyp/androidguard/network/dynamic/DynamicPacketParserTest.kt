@@ -382,7 +382,8 @@ class DynamicPacketParserTest {
             staticTaintSources = listOf("Device Files & Storage")
         )
         assertEquals(DynamicThreatLevel.LOW, resFiles.threatLevel)
-        assertTrue(resFiles.correlatedRisk)
+        assertFalse(resFiles.correlatedRisk)
+        assertNull(resFiles.correlatedStaticSource)
 
         // 5. Tracker keyword keeps HIGH even when domain matches own brand token
         val kwPacket = basePacket.copy(domain = "analytics.facebook.com", sni = "analytics.facebook.com")
@@ -393,5 +394,98 @@ class DynamicPacketParserTest {
         )
         assertEquals(DynamicThreatLevel.HIGH, resKw.threatLevel)
         assertTrue(resKw.correlatedRisk)
+    }
+
+    @Test
+    fun testV13TokenKeywordsBrandInferenceSeedsAndHeuristics() {
+        val catalogPath = listOf(
+            "src/main/assets/threat_intelligence.json",
+            "app/src/main/assets/threat_intelligence.json"
+        ).firstOrNull { java.io.File(it).exists() }
+        assertNotNull("Catalog JSON must exist for unit tests", catalogPath)
+
+        val matcher = ThreatIntelligenceMatcher(catalogFilePath = catalogPath)
+        fun pkt(dom: String) = ParsedNetworkPacket(
+            protocol = DynamicProtocolType.TCP,
+            srcIp = "10.0.0.2",
+            dstIp = "93.184.216.34",
+            srcPort = 43000,
+            dstPort = 443,
+            rawLength = 120,
+            payloadLength = 80,
+            domain = dom,
+            sni = dom
+        )
+
+        // 1. Token-level keyword matching avoids substring false positives like issuetracker
+        val issueRes = matcher.evaluatePacket(pkt("issuetracker.google.com"), staticTaintSources = listOf("GPS Location Data"))
+        assertEquals(DynamicThreatClassification.UNKNOWN_THIRD_PARTY, issueRes.classification)
+        assertEquals(DynamicThreatLevel.LOW, issueRes.threatLevel)
+        assertFalse(issueRes.correlatedRisk)
+
+        listOf("report.appmetrica.yandex.net", "ads.vungle.com", "firebase-settings.crashlytics.com").forEach { tr ->
+            assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, matcher.evaluatePacket(pkt(tr)).classification)
+        }
+
+        // 2. Brand-token first-party inference (trackers still win; generic tokens excluded)
+        val inDriverRes = matcher.evaluatePacket(
+            pkt("api-gw-cf.sa.apse1.aws.indriverapp.com"),
+            packageName = "sinet.startup.inDriver",
+            appLabel = "inDrive"
+        )
+        assertEquals(DynamicThreatClassification.FIRST_PARTY, inDriverRes.classification)
+        assertEquals(DynamicThreatLevel.BENIGN, inDriverRes.threatLevel)
+
+        val samsungRes = matcher.evaluatePacket(
+            pkt("vas.samsungapps.com"),
+            packageName = "com.samsung.android.calendar",
+            appLabel = "Calendar"
+        )
+        assertEquals(DynamicThreatClassification.FIRST_PARTY, samsungRes.classification)
+
+        val youtubeAdRes = matcher.evaluatePacket(
+            pkt("doubleclick.net"),
+            firstPartyDomains = listOf("google.com"),
+            packageName = "com.google.android.youtube",
+            appLabel = "YouTube"
+        )
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, youtubeAdRes.classification)
+
+        val exampleRes = matcher.evaluatePacket(
+            pkt("example.com"),
+            packageName = "com.example.app",
+            appLabel = "Example"
+        )
+        assertNotEquals(DynamicThreatClassification.FIRST_PARTY, exampleRes.classification)
+
+        // 3. v1.3 catalog seeds (AppsFlyer SDK, Adikteev, public JS/media CDNs)
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, matcher.evaluatePacket(pkt("jn8dkc.launches.appsflyersdk.com")).classification)
+        assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, matcher.evaluatePacket(pkt("impression-eu.adikteev.com")).classification)
+
+        listOf(
+            "code.jquery.com", "cdnjs.cloudflare.com", "unpkg.com",
+            "cdn.jsdelivr.net", "images-eu.ssl-images-amazon.com", "occ-0-2186-2164.1.nflxso.net"
+        ).forEach { cdn ->
+            val r = matcher.evaluatePacket(pkt(cdn))
+            assertEquals(DynamicThreatClassification.UNKNOWN_THIRD_PARTY, r.classification)
+            assertEquals(DynamicThreatLevel.LOW, r.threatLevel)
+            assertFalse(r.correlatedRisk)
+        }
+
+        // 4. High-upload unclassified heuristic
+        assertTrue(
+            ThreatIntelligenceMatcher.isHighUploadUnclassified(
+                bytesSent = 420_000L,
+                isOwnerUnverified = true,
+                otherBytesSent = listOf(1_100L, 2_700L, 3_900L, 10_800L)
+            )
+        )
+        assertFalse(
+            ThreatIntelligenceMatcher.isHighUploadUnclassified(
+                bytesSent = 32_800L,
+                isOwnerUnverified = true,
+                otherBytesSent = listOf(1_800L, 3_000L, 5_900L)
+            )
+        )
     }
 }

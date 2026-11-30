@@ -127,6 +127,24 @@ object DynamicAuditManager {
         return Triple(identified, netTotal, netTotal - identified)
     }
 
+    fun hasOnlyGenericStaticSources(report: AnalysisReport?): Boolean {
+        if (report == null) return false
+        val hasAnyStaticPaths = report.definitive_leaks_count > 0 || report.findings.isNotEmpty()
+        if (!hasAnyStaticPaths) return false
+
+        for (finding in report.findings) {
+            val srcSig = finding.source?.target_signature ?: finding.source?.method ?: continue
+            val snkSig = finding.sink?.target_signature ?: finding.sink?.method ?: continue
+            if (!isNetworkSink(snkSig)) continue
+            val mapped = describePlainPrivacySource(srcSig, finding.source?.category) ?: continue
+            val lower = mapped.lowercase()
+            if (!(lower.contains("file") && lower.contains("storage"))) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun registerStaticReport(packageName: String, report: AnalysisReport) {
         staticReportCache[packageName] = report
         val networkPrivacySources = report.findings.mapNotNull { finding ->

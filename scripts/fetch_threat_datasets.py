@@ -90,8 +90,10 @@ OFFLINE_TRACKER_FALLBACK = {
     "pagead2.googlesyndication.com": {"category": "Advertising", "entity": "Google"},
     "graph.facebook.com": {"category": "Social", "entity": "Meta"},
     "facebook.net": {"category": "Advertising", "entity": "Meta"},
-    "appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},
+    "appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},        # Source: AppsFlyer attribution portal (appsflyer.com)
     "app.appsflyer.com": {"category": "Analytics", "entity": "AppsFlyer"},
+    "appsflyersdk.com": {"category": "Analytics", "entity": "AppsFlyer"},     # Source: AppsFlyer Android SDK endpoints (dev.appsflyer.com)
+    "adikteev.com": {"category": "Advertising", "entity": "Adikteev"},       # Source: Adikteev mobile retargeting SDK (adikteev.com)
     "adjust.com": {"category": "Analytics", "entity": "Adjust"},
     "app.adjust.com": {"category": "Analytics", "entity": "Adjust"},
     "branch.io": {"category": "Analytics", "entity": "Branch"},
@@ -113,6 +115,26 @@ OFFLINE_TRACKER_FALLBACK = {
     "pangle.io": {"category": "Advertising", "entity": "ByteDance Pangle"},
     "startappservice.com": {"category": "Advertising", "entity": "Start.io"},
 }
+
+# Benign public static asset, font, script-library, and media CDN domains (suffix-matched in Rule 5b)
+BENIGN_CDN_DOMAINS = [
+    "fonts.gstatic.com",             # Source: Google Fonts static webfont delivery
+    "fonts.googleapis.com",          # Source: Google Fonts CSS API
+    "www.gstatic.com",               # Source: Google static web assets CDN
+    "lh3.googleusercontent.com",     # Source: Google Play / profile image CDN
+    "lh4.googleusercontent.com",     # Source: Google Play / profile image CDN
+    "lh5.googleusercontent.com",     # Source: Google Play / profile image CDN
+    "lh6.googleusercontent.com",     # Source: Google Play / profile image CDN
+    "redirector.gvt1.com",           # Source: Google Video / Play static distribution CDN
+    "redirector.gvt1-cn.com",        # Source: Google Video / Play static distribution CDN
+    "code.jquery.com",               # Source: OpenJS Foundation jQuery public JS CDN (releases.jquery.com)
+    "cdnjs.cloudflare.com",          # Source: Cloudflare cdnjs open-source library CDN (cdnjs.com)
+    "unpkg.com",                     # Source: UNPKG open-source npm static asset CDN (unpkg.com)
+    "cdn.jsdelivr.net",              # Source: jsDelivr open-source JS/CSS CDN (jsdelivr.com)
+    "jsdelivr.net",                  # Source: jsDelivr root CDN domain (jsdelivr.com)
+    "ssl-images-amazon.com",         # Source: Amazon CloudFront static product/cover image CDN
+    "nflxso.net",                    # Source: Netflix static box-art & media image CDN (netflix.com)
+]
 
 OFFLINE_MALWARE_FALLBACK = [
     "evil-c2-server.duckdns.org",
@@ -254,7 +276,7 @@ def build_sqlite_database(data: dict, db_path: str):
     malware_rows = [(d,) for d in data["malware_c2_domains"]]
     cur.executemany("INSERT OR IGNORE INTO malware_c2 VALUES (?)", malware_rows)
 
-    # 3. Dynamic DNS table
+    # 4. Dynamic DNS table
     cur.execute("""
         CREATE TABLE dynamic_dns (
             suffix TEXT PRIMARY KEY
@@ -263,7 +285,16 @@ def build_sqlite_database(data: dict, db_path: str):
     ddns_rows = [(s,) for s in data["dynamic_dns_suffixes"]]
     cur.executemany("INSERT OR REPLACE INTO dynamic_dns VALUES (?)", ddns_rows)
 
-    # 4. Metadata table
+    # 5. Benign static CDNs table
+    cur.execute("""
+        CREATE TABLE benign_cdns (
+            domain TEXT PRIMARY KEY
+        )
+    """)
+    cdn_rows = [(c,) for c in data.get("benign_cdn_domains", [])]
+    cur.executemany("INSERT OR REPLACE INTO benign_cdns VALUES (?)", cdn_rows)
+
+    # 6. Metadata table
     cur.execute("""
         CREATE TABLE metadata (
             key TEXT PRIMARY KEY,
@@ -292,17 +323,19 @@ def main():
     malware_domains = fetch_urlhaus_malware()
 
     payload = {
-        "version": "1.1.0",
+        "version": "1.3.0",
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "metadata": {
             "tracker_count": len(trackers),
             "easyprivacy_count": len(easyprivacy_domains),
+            "benign_cdn_count": len(BENIGN_CDN_DOMAINS),
             "malware_domain_count": len(malware_domains),
             "dynamic_dns_count": len(DYNAMIC_DNS_SUFFIXES),
             "exfiltration_bin_count": len(EXFILTRATION_BINS),
         },
         "trackers": trackers,
         "easyprivacy_domains": easyprivacy_domains,
+        "benign_cdn_domains": BENIGN_CDN_DOMAINS,
         "dynamic_dns_suffixes": DYNAMIC_DNS_SUFFIXES,
         "exfiltration_bins": EXFILTRATION_BINS,
         "suspicious_ports": SUSPICIOUS_PORTS,

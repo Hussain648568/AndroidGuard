@@ -137,6 +137,24 @@ def run_benchmark():
             [], [], None, None,
             True, ThreatClassification.RAW_IP_EXFILTRATION, ThreatLevel.HIGH, False, False,
         ),
+        (
+            "Catalog Seed: AppsFlyer Attribution SDK",
+            make_packet("jn8dkc.inapps.appsflyersdk.com"),
+            [], [], "com.example.demo", "DemoApp",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "Catalog Seed: Adikteev Mobile Retargeting SDK",
+            make_packet("impression-eu.adikteev.com"),
+            [], [], "com.example.demo", "DemoApp",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
+        (
+            "Brand-Token Guard: Tracker Feed Wins Over Package Brand",
+            make_packet("doubleclick.net"),
+            ["google.com"], [], "com.google.android.youtube", "YouTube",
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.MEDIUM, False, False,
+        ),
         # --- (a) SYNTHETIC GROUND-TRUTH NEGATIVES / LOW NON-ALERTS ---
         (
             "First-Party Inferred App Backend",
@@ -145,15 +163,39 @@ def run_benchmark():
             False, ThreatClassification.FIRST_PARTY, ThreatLevel.BENIGN, False, False,
         ),
         (
-            "Tracker + Files-Only Taint Downgraded to LOW",
+            "Brand-Token First-Party Backend (Distinctive Package Token)",
+            make_packet("api.partnerapp.com"),
+            [], [], "org.vendor.partner", "Partner",
+            False, ThreatClassification.FIRST_PARTY, ThreatLevel.BENIGN, False, False,
+        ),
+        (
+            "Token-Level Keyword Does Not Flag issuetracker Portal",
+            make_packet("issuetracker.google.com"),
+            [], ["GPS Location Data"], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
+        ),
+        (
+            "Tracker + Files-Only Taint Downgraded to LOW (No Correlated Tag)",
             make_packet("app.adjust.com"),
             [], ["Device Files & Storage"], "com.example.demo", "DemoApp",
-            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.LOW, True, False,
+            True, ThreatClassification.COMMERCIAL_TRACKER, ThreatLevel.LOW, False, False,
         ),
         (
             "Benign Google Fonts CSS CDN With Files Taint",
             make_packet("fonts.googleapis.com"),
             [], ["Device Files & Storage"], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
+        ),
+        (
+            "Catalog Seed: Public JS Library CDN (jQuery / jsDelivr)",
+            make_packet("code.jquery.com"),
+            [], [], None, None,
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
+        ),
+        (
+            "Catalog Seed: Static Media Delivery CDN (Amazon / Netflix)",
+            make_packet("images-eu.ssl-images-amazon.com"),
+            [], [], None, None,
             False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, False,
         ),
         (

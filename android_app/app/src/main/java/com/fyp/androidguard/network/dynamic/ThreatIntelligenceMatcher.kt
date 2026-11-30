@@ -2,24 +2,23 @@ package com.fyp.androidguard.network.dynamic
 
 import android.content.Context
 import com.google.gson.Gson
+import java.io.File
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 
-class ThreatIntelligenceMatcher(private val context: Context? = null) {
+class ThreatIntelligenceMatcher(
+    private val context: Context? = null,
+    private val catalogFilePath: String? = null
+) {
 
     private var catalog: ThreatIntelligenceCatalog? = null
     private val trackersMap = mutableMapOf<String, TrackerMetadata>()
     private val easyprivacySet = mutableSetOf<String>()
+    private val benignCdnSet = mutableSetOf<String>()
     private val malwareC2Set = mutableSetOf<String>()
     private val dynamicDnsList = mutableListOf<String>()
     private val exfilBinsList = mutableListOf<String>()
     private val suspiciousPortsSet = mutableSetOf(21, 23, 1337, 4444, 5555, 6667, 8888, 9999, 31337)
-    private val benignCdnDomains = setOf(
-        "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
-        "lh3.googleusercontent.com", "lh4.googleusercontent.com",
-        "lh5.googleusercontent.com", "lh6.googleusercontent.com",
-        "redirector.gvt1.com", "redirector.gvt1-cn.com"
-    )
 
     private fun isBenignContentCategory(category: String): Boolean {
         return category.equals("Content", ignoreCase = true)
@@ -29,7 +28,32 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         loadIntelligenceCatalog()
     }
 
+    private fun applyCatalog(cat: ThreatIntelligenceCatalog) {
+        catalog = cat
+        trackersMap.putAll(cat.trackers)
+        cat.easyprivacyDomains?.let { easyprivacySet.addAll(it) }
+        cat.benignCdnDomains?.let { list -> list.forEach { benignCdnSet.add(it.lowercase()) } }
+        malwareC2Set.addAll(cat.malwareC2Domains)
+        dynamicDnsList.addAll(cat.dynamicDnsSuffixes)
+        exfilBinsList.addAll(cat.exfiltrationBins)
+        suspiciousPortsSet.addAll(cat.suspiciousPorts)
+    }
+
     private fun loadIntelligenceCatalog() {
+        if (!catalogFilePath.isNullOrBlank()) {
+            try {
+                File(catalogFilePath).inputStream().use { stream ->
+                    InputStreamReader(stream, StandardCharsets.UTF_8).use { reader ->
+                        Gson().fromJson(reader, ThreatIntelligenceCatalog::class.java)?.let { applyCatalog(it) }
+                        return
+                    }
+                }
+            } catch (_: Exception) {
+                loadMinimalFallbacks()
+                return
+            }
+        }
+
         if (context == null) {
             loadMinimalFallbacks()
             return
@@ -38,15 +62,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         try {
             context.assets.open("threat_intelligence.json").use { stream ->
                 InputStreamReader(stream, StandardCharsets.UTF_8).use { reader ->
-                    catalog = Gson().fromJson(reader, ThreatIntelligenceCatalog::class.java)
-                    catalog?.let { cat ->
-                        trackersMap.putAll(cat.trackers)
-                        cat.easyprivacyDomains?.let { easyprivacySet.addAll(it) }
-                        malwareC2Set.addAll(cat.malwareC2Domains)
-                        dynamicDnsList.addAll(cat.dynamicDnsSuffixes)
-                        exfilBinsList.addAll(cat.exfiltrationBins)
-                        suspiciousPortsSet.addAll(cat.suspiciousPorts)
-                    }
+                    Gson().fromJson(reader, ThreatIntelligenceCatalog::class.java)?.let { applyCatalog(it) }
                 }
             }
         } catch (e: Exception) {
@@ -64,6 +80,10 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         trackersMap["branch.io"] = TrackerMetadata("Analytics", "Branch")
 
         easyprivacySet.addAll(listOf("et.nytimes.com", "metrics.icloud.com", "pixel.advertising.com"))
+        benignCdnSet.addAll(listOf(
+            "fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com",
+            "lh3.googleusercontent.com", "redirector.gvt1.com"
+        ))
 
         malwareC2Set.add("evil-c2-server.duckdns.org")
         malwareC2Set.add("stealer-exfil.ngrok.io")
@@ -71,6 +91,27 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
 
         dynamicDnsList.addAll(listOf("duckdns.org", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "loca.lt", "serveo.net", "no-ip.com", "ddns.net"))
         exfilBinsList.addAll(listOf("webhook.site", "requestcatcher.com", "pipedream.net", "beeceptor.com"))
+    }
+
+    companion object {
+        // Chosen heuristic thresholds (not a protocol standard): flags unclassified hosts uploading
+        // >= 100 KB and >= 5x the median upload volume of peer hosts in the session.
+        const val HIGH_UPLOAD_MIN_BYTES = 100L * 1024L
+        const val HIGH_UPLOAD_MEDIAN_MULTIPLIER = 5L
+
+        fun isHighUploadUnclassified(
+            bytesSent: Long,
+            isOwnerUnverified: Boolean,
+            otherBytesSent: List<Long>
+        ): Boolean {
+            if (!isOwnerUnverified || bytesSent < HIGH_UPLOAD_MIN_BYTES || otherBytesSent.isEmpty()) {
+                return false
+            }
+            val sorted = otherBytesSent.sorted()
+            val median = sorted[sorted.size / 2]
+            val threshold = maxOf(HIGH_UPLOAD_MIN_BYTES, HIGH_UPLOAD_MEDIAN_MULTIPLIER * maxOf(1L, median))
+            return bytesSent >= threshold
+        }
     }
 
     fun evaluatePacket(
@@ -81,6 +122,10 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         appLabel: String? = null
     ): DynamicAuditResult {
         val domain = packet.domain?.lowercase()
+        val hasIdentifiedSensitive = hasIdentifiedSensitiveSource(staticTaintSources)
+        val identifiedSources = filterIdentifiedSources(staticTaintSources)
+        val identifiedSummary = identifiedSources.take(2).joinToString(", ")
+        val firstIdentified = identifiedSources.firstOrNull()
 
         // 1. Check Malware C2
         if (domain != null && malwareC2Set.contains(domain)) {
@@ -92,8 +137,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Malware C2",
                 entity = "Abuse.ch / URLhaus",
                 reason = "Destination matches confirmed active malware Command & Control infrastructure.",
-                correlatedRisk = staticTaintSources.isNotEmpty(),
-                correlatedStaticSource = staticTaintSources.firstOrNull()
+                correlatedRisk = hasIdentifiedSensitive,
+                correlatedStaticSource = firstIdentified
             )
         }
 
@@ -109,8 +154,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Dynamic DNS / Tunneling",
                         entity = "Free/Disposable Host",
                         reason = "Destination uses dynamic DNS/tunneling service ($ddns), characteristic of attacker exfiltration.",
-                        correlatedRisk = staticTaintSources.isNotEmpty(),
-                        correlatedStaticSource = staticTaintSources.firstOrNull()
+                        correlatedRisk = hasIdentifiedSensitive,
+                        correlatedStaticSource = firstIdentified
                     )
                 }
             }
@@ -125,8 +170,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                         category = "Exfiltration Webhook Bin",
                         entity = "Disposable Collector",
                         reason = "Destination uses out-of-band request collector ($bin) commonly employed for data theft.",
-                        correlatedRisk = staticTaintSources.isNotEmpty(),
-                        correlatedStaticSource = staticTaintSources.firstOrNull()
+                        correlatedRisk = hasIdentifiedSensitive,
+                        correlatedStaticSource = firstIdentified
                     )
                 }
             }
@@ -139,13 +184,13 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 return DynamicAuditResult(
                     packet = packet,
                     classification = DynamicThreatClassification.SUSPICIOUS_INFRASTRUCTURE,
-                    threatLevel = if (staticTaintSources.isNotEmpty()) DynamicThreatLevel.CRITICAL else DynamicThreatLevel.HIGH,
+                    threatLevel = if (hasIdentifiedSensitive) DynamicThreatLevel.CRITICAL else DynamicThreatLevel.HIGH,
                     domain = domain,
                     category = "DNS Exfiltration / Tunneling",
                     entity = "Protocol Anomaly",
                     reason = tunnelReason,
-                    correlatedRisk = staticTaintSources.isNotEmpty(),
-                    correlatedStaticSource = staticTaintSources.firstOrNull()
+                    correlatedRisk = hasIdentifiedSensitive,
+                    correlatedStaticSource = firstIdentified
                 )
             }
         }
@@ -160,8 +205,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Raw IP Socket",
                 entity = "Port ${packet.dstPort}",
                 reason = "Application connects directly to raw IP address ${packet.dstIp}:${packet.dstPort} bypassing standard domain resolution.",
-                correlatedRisk = staticTaintSources.isNotEmpty(),
-                correlatedStaticSource = staticTaintSources.firstOrNull()
+                correlatedRisk = hasIdentifiedSensitive,
+                correlatedStaticSource = firstIdentified
             )
         }
 
@@ -176,8 +221,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 category = "Unencrypted PII Leak",
                 entity = packet.httpHost ?: "Plaintext Server",
                 reason = "Cleartext HTTP request exposes sensitive PII indicators ($piiStr) vulnerable to MITM interception.",
-                correlatedRisk = staticTaintSources.isNotEmpty(),
-                correlatedStaticSource = staticTaintSources.firstOrNull() ?: packet.detectedPii.firstOrNull()
+                correlatedRisk = hasIdentifiedSensitive,
+                correlatedStaticSource = firstIdentified ?: packet.detectedPii.firstOrNull()
             )
         }
 
@@ -200,8 +245,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             }
         }
 
-        // 5b. Benign Static Font / Image / System Asset CDNs
-        if (domain != null && benignCdnDomains.contains(domain)) {
+        // 5b. Benign Static Font / Image / Library / Media CDNs (catalog-loaded, suffix-matched)
+        if (domain != null && !hasTrackerKeyword(domain) && matchSetSuffix(domain, benignCdnSet) != null) {
             return DynamicAuditResult(
                 packet = packet,
                 classification = DynamicThreatClassification.UNKNOWN_THIRD_PARTY,
@@ -209,7 +254,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 domain = domain,
                 category = "Static Asset / Font CDN",
                 entity = "Content Delivery",
-                reason = "Fetches standard fonts, images, or app media assets.",
+                reason = "Fetches standard fonts, images, libraries, or media assets.",
                 correlatedRisk = false
             )
         }
@@ -220,11 +265,10 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
             val epMatch = matchSetSuffix(domain, easyprivacySet)
             val sensitivity = classifySourceSensitivity(staticTaintSources)
             val hasStaticTaint = staticTaintSources.isNotEmpty()
-            val sourceSummary = staticTaintSources.take(2).joinToString(", ")
+            val hasKw = hasTrackerKeyword(domain)
 
             if (trackerMatch != null) {
                 val (matchedKey, meta) = trackerMatch
-                val hasKw = hasTrackerKeyword(domain)
                 if (isBenignContentCategory(meta.category) && epMatch == null && !hasKw) {
                     return DynamicAuditResult(
                         packet = packet,
@@ -263,8 +307,8 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                 }
 
                 val effectiveThreatLevel = if (!hasStaticTaint) DynamicThreatLevel.MEDIUM else sensitivity
-                val reasonText = if (hasStaticTaint) {
-                    "Correlated risk: App code accesses $sourceSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
+                val reasonText = if (hasIdentifiedSensitive) {
+                    "Correlated risk: App code accesses $identifiedSummary toward a network sink and contacted ${meta.entity} ($displayCategory)."
                 } else {
                     "Contacts ${meta.entity} ${displayCategory.lowercase()} network (commonly used for ads or analytics)."
                 }
@@ -277,15 +321,15 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     category = displayCategory,
                     entity = meta.entity,
                     reason = reasonText,
-                    correlatedRisk = hasStaticTaint,
-                    correlatedStaticSource = if (hasStaticTaint) sourceSummary else null
+                    correlatedRisk = hasIdentifiedSensitive,
+                    correlatedStaticSource = if (hasIdentifiedSensitive) identifiedSummary else null
                 )
             }
 
             if (epMatch != null) {
                 val effectiveThreatLevel = if (!hasStaticTaint) DynamicThreatLevel.MEDIUM else sensitivity
-                val reasonText = if (hasStaticTaint) {
-                    "Correlated risk: App code accesses $sourceSummary and contacted tracking service ($epMatch)."
+                val reasonText = if (hasIdentifiedSensitive) {
+                    "Correlated risk: App code accesses $identifiedSummary and contacted tracking service ($epMatch)."
                 } else {
                     "Contacts known tracking/telemetry domain ($epMatch)."
                 }
@@ -298,8 +342,26 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
                     category = "Privacy / Telemetry",
                     entity = "Tracking Network",
                     reason = reasonText,
-                    correlatedRisk = hasStaticTaint,
-                    correlatedStaticSource = if (hasStaticTaint) sourceSummary else null
+                    correlatedRisk = hasIdentifiedSensitive,
+                    correlatedStaticSource = if (hasIdentifiedSensitive) identifiedSummary else null
+                )
+            }
+
+            // 6b. Brand-token First-Party Inference (applied ONLY after tracker feeds so trackers always win)
+            val brandTokens = extractBrandTokens(packageName, appLabel)
+            val domainRegLabel = extractRegistrableLabel(domain)
+            if (!hasKw && brandTokens.isNotEmpty() && domainRegLabel.isNotEmpty() &&
+                brandTokens.any { tok -> domainRegLabel.contains(tok) }
+            ) {
+                return DynamicAuditResult(
+                    packet = packet,
+                    classification = DynamicThreatClassification.FIRST_PARTY,
+                    threatLevel = DynamicThreatLevel.BENIGN,
+                    domain = domain,
+                    category = "Application Backend (Inferred)",
+                    entity = "First-Party (Inferred)",
+                    reason = "Domain matched distinctive brand token from app package or label.",
+                    correlatedRisk = false
                 )
             }
         }
@@ -325,6 +387,15 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         "for", "and", "inc", "ltd", "llc", "dev", "studio", "apps", "tech"
     )
 
+    private val brandExtraStoplist = setOf(
+        "startup", "google", "apple", "amazon", "microsoft", "meta", "facebook",
+        "yahoo", "example", "sample", "demo", "test", "testing", "dummy",
+        "calendar", "compass", "viewer", "browser", "player", "reader",
+        "manager", "helper", "weather", "camera", "gallery", "music",
+        "video", "media", "cloud", "server", "service", "services", "online",
+        "store", "shop", "tools", "local", "localhost", "global", "smart", "digital"
+    )
+
     private fun extractAppIdentityTokens(packageName: String?, appLabel: String?): Set<String> {
         val tokens = mutableSetOf<String>()
         packageName?.lowercase()?.split(Regex("[^a-z0-9]+"))?.forEach { tok ->
@@ -336,11 +407,35 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         return tokens
     }
 
+    private fun extractBrandTokens(packageName: String?, appLabel: String?): Set<String> {
+        val tokens = mutableSetOf<String>()
+        packageName?.lowercase()?.split(Regex("[^a-z0-9]+"))?.forEach { tok ->
+            if (tok.length >= 5 && !genericPackageTokens.contains(tok) && !brandExtraStoplist.contains(tok)) tokens.add(tok)
+        }
+        appLabel?.lowercase()?.split(Regex("[^a-z0-9]+"))?.forEach { tok ->
+            if (tok.length >= 5 && !genericPackageTokens.contains(tok) && !brandExtraStoplist.contains(tok)) tokens.add(tok)
+        }
+        return tokens
+    }
+
     private fun extractRegistrableLabel(matchedKey: String): String {
         val parts = matchedKey.lowercase().split(".")
         if (parts.size <= 2) return parts.firstOrNull() ?: ""
-        if (parts.size == 3 && parts[1].length <= 3 && parts[2].length == 2) return parts[0]
+        if (parts.size >= 3 && parts[parts.size - 2].length <= 3 && parts.last().length == 2) {
+            return parts[parts.size - 3]
+        }
         return parts[parts.size - 2]
+    }
+
+    private fun filterIdentifiedSources(sources: List<String>): List<String> {
+        return sources.filter { src ->
+            val low = src.lowercase()
+            !(low.contains("file") && low.contains("storage"))
+        }
+    }
+
+    private fun hasIdentifiedSensitiveSource(sources: List<String>): Boolean {
+        return filterIdentifiedSources(sources).isNotEmpty()
     }
 
     private fun classifySourceSensitivity(sources: List<String>): DynamicThreatLevel {
@@ -374,19 +469,28 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         return null
     }
 
-    private val trackerKeywordTokens = listOf(
-        "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
+    private val trackerExactTokens = setOf(
+        "ad", "ads", "analytics", "telemetry", "metrics", "appmetrica", "crashlytics",
         "pixel", "tracking", "tracker", "adservice", "adserver", "adsdk",
         "doubleclick", "logging", "beacon", "stats"
     )
 
-    private fun hasTrackerKeyword(domain: String): Boolean {
-        val labels = domain.lowercase().split(".")
-        return labels.any { lbl ->
-            lbl == "ad" || lbl == "ads" ||
-                lbl.startsWith("ad-") || lbl.startsWith("ads-") || lbl.endsWith("-ads") || lbl.startsWith("ads") ||
-                trackerKeywordTokens.any { tok -> lbl.contains(tok) }
+    private val trackerTokenSuffixes = listOf(
+        "appmetrica", "crashlytics", "doubleclick", "adservice", "adserver", "adsdk"
+    )
+
+    private fun labelHasTrackerToken(label: String): Boolean {
+        val tokens = label.lowercase().split('-', '_')
+        return tokens.any { tok ->
+            tok.isNotEmpty() && (
+                trackerExactTokens.contains(tok) ||
+                    trackerTokenSuffixes.any { sfx -> tok.endsWith(sfx) }
+                )
         }
+    }
+
+    private fun hasTrackerKeyword(domain: String): Boolean {
+        return domain.lowercase().split(".").any { lbl -> labelHasTrackerToken(lbl) }
     }
 
     private fun isRootDomainKey(key: String): Boolean {
@@ -398,7 +502,7 @@ class ThreatIntelligenceMatcher(private val context: Context? = null) {
         val labels = domain.lowercase().split(".")
         if (labels.size < 3) return easyprivacySet.contains(domain)
         val subLabels = labels.dropLast(2)
-        if (subLabels.any { lbl -> lbl == "ad" || lbl == "ads" || trackerKeywordTokens.any { lbl.contains(it) } }) {
+        if (subLabels.any { lbl -> labelHasTrackerToken(lbl) }) {
             return true
         }
         return easyprivacySet.contains(domain)
