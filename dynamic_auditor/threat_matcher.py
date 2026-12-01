@@ -241,6 +241,46 @@ class ThreatMatcher:
                     tokens.add(tok)
         return tokens
 
+    _BRAND_BACKEND_WORDS = ("app", "apps", "api", "cdn", "cloud", "mobile", "services")
+
+    _SUSPICIOUS_FREE_TLDS = frozenset({
+        "xyz", "top", "tk", "ml", "ga", "cf", "gq", "click",
+        "work", "buzz", "rest", "cfd", "icu", "cam", "cyou", "kim",
+        "bid", "win", "loan", "download", "review", "racing", "party",
+        "trade", "date", "faith", "science", "men", "stream", "pw",
+    })
+
+    @classmethod
+    def _matches_brand_token_label(cls, reg_label: str, tok: str) -> bool:
+        if not reg_label or not tok or len(reg_label) < 5:
+            return False
+        if reg_label in cls._GENERIC_TOKENS or reg_label in cls._BRAND_EXTRA_STOPLIST:
+            return False
+        if reg_label == tok:
+            return True
+        for word in cls._BRAND_BACKEND_WORDS:
+            if reg_label in (f"{tok}{word}", f"{word}{tok}", f"{tok}-{word}", f"{word}-{tok}"):
+                return True
+            if tok in (f"{reg_label}{word}", f"{word}{reg_label}", f"{reg_label}-{word}", f"{word}-{reg_label}"):
+                return True
+        return False
+
+    def _is_brand_token_eligible_domain(self, domain: str) -> bool:
+        if "." not in domain:
+            return False
+        tld = domain.rsplit(".", 1)[-1].lower()
+        if tld in self._SUSPICIOUS_FREE_TLDS:
+            return False
+        if domain in self.malware_c2:
+            return False
+        if any(domain == d or domain.endswith("." + d) for d in self.dynamic_dns_suffixes):
+            return False
+        if any(domain == b or domain.endswith("." + b) for b in self.exfiltration_bins):
+            return False
+        if self._match_domain_suffix(domain, self.trackers) or self._match_set_suffix(domain, self.easyprivacy):
+            return False
+        return True
+
     @classmethod
     def _extract_brand_tokens(cls, package_name: Optional[str], app_label: Optional[str]) -> Set[str]:
         import re
@@ -534,10 +574,16 @@ class ThreatMatcher:
                     correlated_static_source=identified_summary if has_identified_sensitive else None
                 )
 
-            # 6b. Brand-token First-Party Inference (applied ONLY after tracker feeds so trackers always win)
+            # 6b. Hardened Brand-token First-Party Inference (applied ONLY after feeds; strict label & TLD guards)
             brand_tokens = self._extract_brand_tokens(package_name, app_label)
             domain_reg_label = self._extract_registrable_label(domain)
-            if not has_kw and brand_tokens and domain_reg_label and any(tok in domain_reg_label for tok in brand_tokens):
+            if (
+                not has_kw
+                and brand_tokens
+                and domain_reg_label
+                and self._is_brand_token_eligible_domain(domain)
+                and any(self._matches_brand_token_label(domain_reg_label, tok) for tok in brand_tokens)
+            ):
                 return ThreatMatchResult(
                     classification=ThreatClassification.FIRST_PARTY,
                     threat_level=ThreatLevel.BENIGN,

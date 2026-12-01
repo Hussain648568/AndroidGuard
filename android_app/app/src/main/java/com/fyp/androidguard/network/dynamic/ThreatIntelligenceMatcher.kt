@@ -347,11 +347,12 @@ class ThreatIntelligenceMatcher(
                 )
             }
 
-            // 6b. Brand-token First-Party Inference (applied ONLY after tracker feeds so trackers always win)
+            // 6b. Hardened Brand-token First-Party Inference (applied ONLY after feeds; strict label & TLD guards)
             val brandTokens = extractBrandTokens(packageName, appLabel)
             val domainRegLabel = extractRegistrableLabel(domain)
             if (!hasKw && brandTokens.isNotEmpty() && domainRegLabel.isNotEmpty() &&
-                brandTokens.any { tok -> domainRegLabel.contains(tok) }
+                isBrandTokenEligibleDomain(domain) &&
+                brandTokens.any { tok -> matchesBrandTokenLabel(domainRegLabel, tok) }
             ) {
                 return DynamicAuditResult(
                     packet = packet,
@@ -405,6 +406,46 @@ class ThreatIntelligenceMatcher(
             if (tok.length >= 3 && !genericPackageTokens.contains(tok)) tokens.add(tok)
         }
         return tokens
+    }
+
+    private val brandBackendWords = listOf("app", "apps", "api", "cdn", "cloud", "mobile", "services")
+
+    private val suspiciousFreeTlds = setOf(
+        "xyz", "top", "tk", "ml", "ga", "cf", "gq", "click",
+        "work", "buzz", "rest", "cfd", "icu", "cam", "cyou", "kim",
+        "bid", "win", "loan", "download", "review", "racing", "party",
+        "trade", "date", "faith", "science", "men", "stream", "pw"
+    )
+
+    private fun matchesBrandTokenLabel(regLabel: String, tok: String): Boolean {
+        if (regLabel.length < 5 || genericPackageTokens.contains(regLabel) || brandExtraStoplist.contains(regLabel)) {
+            return false
+        }
+        if (regLabel == tok) return true
+        for (word in brandBackendWords) {
+            if (regLabel == "$tok$word" || regLabel == "$word$tok" ||
+                regLabel == "$tok-$word" || regLabel == "$word-$tok"
+            ) {
+                return true
+            }
+            if (tok == "$regLabel$word" || tok == "$word$regLabel" ||
+                tok == "$regLabel-$word" || tok == "$word-$regLabel"
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isBrandTokenEligibleDomain(domain: String): Boolean {
+        if (!domain.contains(".")) return false
+        val tld = domain.substringAfterLast(".").lowercase()
+        if (suspiciousFreeTlds.contains(tld)) return false
+        if (malwareC2Set.contains(domain)) return false
+        if (dynamicDnsList.any { ddns -> domain == ddns || domain.endsWith(".$ddns") }) return false
+        if (exfilBinsList.any { bin -> domain == bin || domain.endsWith(".$bin") }) return false
+        if (matchDomainSuffix(domain) != null || matchSetSuffix(domain, easyprivacySet) != null) return false
+        return true
     }
 
     private fun extractBrandTokens(packageName: String?, appLabel: String?): Set<String> {

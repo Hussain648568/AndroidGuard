@@ -169,6 +169,24 @@ def run_benchmark():
             False, ThreatClassification.FIRST_PARTY, ThreatLevel.BENIGN, False, False,
         ),
         (
+            "Brand-Token Rejects Non-Backend Suffix & Free TLD (.xyz)",
+            make_packet("partner-login.xyz"),
+            [], [], "org.vendor.partner", "Partner",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, True,
+        ),
+        (
+            "Brand-Token Rejects Uncontrolled Prefix (.top)",
+            make_packet("partner-update.top"),
+            [], [], "org.vendor.partner", "Partner",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, True,
+        ),
+        (
+            "Brand-Token Rejects Bare Brand on Suspicious TLD (.xyz)",
+            make_packet("partner.xyz"),
+            [], [], "org.vendor.partner", "Partner",
+            False, ThreatClassification.UNKNOWN_THIRD_PARTY, ThreatLevel.LOW, False, True,
+        ),
+        (
             "Token-Level Keyword Does Not Flag issuetracker Portal",
             make_packet("issuetracker.google.com"),
             [], ["GPS Location Data"], None, None,

@@ -427,7 +427,7 @@ class DynamicPacketParserTest {
             assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, matcher.evaluatePacket(pkt(tr)).classification)
         }
 
-        // 2. Brand-token first-party inference (trackers still win; generic tokens excluded)
+        // 2. Brand-token first-party inference (hardened: exact or controlled backend word; free TLDs & feeds rejected)
         val inDriverRes = matcher.evaluatePacket(
             pkt("api-gw-cf.sa.apse1.aws.indriverapp.com"),
             packageName = "sinet.startup.inDriver",
@@ -435,6 +435,13 @@ class DynamicPacketParserTest {
         )
         assertEquals(DynamicThreatClassification.FIRST_PARTY, inDriverRes.classification)
         assertEquals(DynamicThreatLevel.BENIGN, inDriverRes.threatLevel)
+
+        val inDriveRes = matcher.evaluatePacket(
+            pkt("indrive.com"),
+            packageName = "sinet.startup.inDriver",
+            appLabel = "inDrive"
+        )
+        assertEquals(DynamicThreatClassification.FIRST_PARTY, inDriveRes.classification)
 
         val samsungRes = matcher.evaluatePacket(
             pkt("vas.samsungapps.com"),
@@ -457,6 +464,18 @@ class DynamicPacketParserTest {
             appLabel = "Example"
         )
         assertNotEquals(DynamicThreatClassification.FIRST_PARTY, exampleRes.classification)
+
+        listOf(
+            Triple("samsung-update.top", "com.samsung.android.calendar", "Calendar"),
+            Triple("indrive-login.xyz", "sinet.startup.inDriver", "inDrive"),
+            Triple("indriver-tracker.com", "sinet.startup.inDriver", "inDrive"),
+            Triple("samsung.xyz", "com.samsung.android.calendar", "Calendar")
+        ).forEach { (badHost, pkg, lbl) ->
+            assertNotEquals(
+                DynamicThreatClassification.FIRST_PARTY,
+                matcher.evaluatePacket(pkt(badHost), packageName = pkg, appLabel = lbl).classification
+            )
+        }
 
         // 3. v1.3 catalog seeds (AppsFlyer SDK, Adikteev, public JS/media CDNs)
         assertEquals(DynamicThreatClassification.COMMERCIAL_TRACKER, matcher.evaluatePacket(pkt("jn8dkc.launches.appsflyersdk.com")).classification)

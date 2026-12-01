@@ -330,6 +330,14 @@ def test_brand_token_first_party_inference():
     assert res_indriver.threat_level == ThreatLevel.BENIGN
     assert res_indriver.entity == "First-Party (Inferred)"
 
+    res_indrive = full_matcher.evaluate_packet(
+        pkt("indrive.com"),
+        package_name="sinet.startup.inDriver",
+        app_label="inDrive",
+    )
+    assert res_indrive.classification == ThreatClassification.FIRST_PARTY
+    assert res_indrive.threat_level == ThreatLevel.BENIGN
+
     res_samsung = full_matcher.evaluate_packet(
         pkt("vas.samsungapps.com"),
         package_name="com.samsung.android.calendar",
@@ -352,6 +360,18 @@ def test_brand_token_first_party_inference():
         app_label="Example",
     )
     assert res_example.classification != ThreatClassification.FIRST_PARTY
+
+    # Hardened exclusions: non-backend words, suspicious/free TLDs, DDNS, webhook bins
+    for bad_dom, pkg, lbl in (
+        ("samsung-update.top", "com.samsung.android.calendar", "Calendar"),
+        ("indrive-login.xyz", "sinet.startup.inDriver", "inDrive"),
+        ("indriver-tracker.com", "sinet.startup.inDriver", "inDrive"),
+        ("samsung.xyz", "com.samsung.android.calendar", "Calendar"),
+        ("samsung.duckdns.org", "com.samsung.android.calendar", "Calendar"),
+        ("indrive.webhook.site", "sinet.startup.inDriver", "inDrive"),
+    ):
+        r_bad = full_matcher.evaluate_packet(pkt(bad_dom), package_name=pkg, app_label=lbl)
+        assert r_bad.classification != ThreatClassification.FIRST_PARTY, f"{bad_dom} must not be first-party"
 
 
 def test_v13_catalog_seeds_and_cdn_categories():

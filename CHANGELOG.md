@@ -1,5 +1,12 @@
 # AndroidGuard Changelog
 
+## v1.3.1-rules-frozen — Brand-Token Hardening & Round-2 Evaluation Freeze
+
+- **Hardened Rule 6b (`ThreatMatcher` & `ThreatIntelligenceMatcher`):** First-party brand-token inference now triggers **only** when a domain's registrable label equals a distinctive package/app token ($\ge 5$ chars, excluding stoplists) OR equals the token plus/minus one controlled backend word (`app`, `apps`, `api`, `cdn`, `cloud`, `mobile`, `services`).
+- **Adversarial & feed exclusions:** Explicitly blocked for suspicious/free TLDs (`xyz`, `top`, `tk`, `ml`, `ga`, `cf`, `gq`, `click`, etc.), dynamic DNS suffixes, exfiltration webhook bins, and any domain matched by URLhaus, EasyPrivacy, or Disconnect (`trackers` catalog).
+- **Development app counts unchanged:** Re-verified across all 6 development apps (*inDrive*: 11 first-party, *Samsung Calendar*: 1 first-party, *NetMirror* / *Qibla* / *File Viewer* / *LeakBench*: 0 brand-token matches, 0 regressions).
+- **No catalog seed or other rule changes:** Identical feeds to `v1.3`; frozen at tag `v1.3.1-rules-frozen` ahead of Round-2 live held-out testing.
+
 ## v1.3 — Post-Evaluation Rule & Reporting Refinement
 
 - **Baseline frozen evaluation tag:** `v1.2-rules-frozen` (`6c8efa4`) remains untouched on git history.
