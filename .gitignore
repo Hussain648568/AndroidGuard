@@ -38,10 +38,14 @@ runs/
 sootOutput/
 test_calc_report.json
 *.pptx
+*.zip
 screen_*.png
 emulator_*.png
 architecture_*.png
 generate_mid_defense_pptx.py
+generate_terminal_img.py
+very_important_image.jpeg
+F26-081-AndroidGuard-Report.pdf
 
 # LaTeX build intermediates
 F26-081-AndroidGuard-Latex/*.aux
