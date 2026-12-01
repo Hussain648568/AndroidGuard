@@ -66,6 +66,8 @@ def _is_alert(classification: ThreatClassification, threat_level: ThreatLevel) -
 
 def run_benchmark():
     dataset_path = os.path.join(ROOT_DIR, "datasets", "trackers", "threat_intelligence.json")
+    if not os.path.exists(dataset_path):
+        dataset_path = os.path.join(ROOT_DIR, "android_app", "app", "src", "main", "assets", "threat_intelligence.json")
     matcher = ThreatMatcher(dataset_path=dataset_path)
 
     # (name, pkt, fp_hints, static_srcs, pkg_name, app_label, expected_alert, exp_cls, exp_lvl, exp_corr, exp_unverified)

@@ -112,5 +112,6 @@ data class DynamicAuditSessionSummary(
     val correlatedRiskCount: Int,
     val totalBytesSent: Long,
     val totalBytesReceived: Long,
+    val rulesVersion: String = com.fyp.androidguard.BuildConfig.RULES_VERSION,
     val flows: List<DynamicFlowSummary>
 )

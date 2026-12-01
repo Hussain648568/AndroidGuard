@@ -165,6 +165,7 @@ object ReportExporter {
         sb.appendLine("Application: $appName")
         sb.appendLine("Analysis Date: $dateStr")
         sb.appendLine("Analysis Engine: $engine")
+        sb.appendLine("Rules Version: ${report.rules_version ?: com.fyp.androidguard.BuildConfig.RULES_VERSION}")
         sb.appendLine("SHA-256 Fingerprint: ${report.sha256 ?: "N/A"}")
         sb.appendLine("Definitive Leaks Detected: ${report.definitive_leaks_count}")
         sb.appendLine()
@@ -212,6 +213,7 @@ object ReportExporter {
         sb.appendLine("=========================================")
         sb.appendLine("Application: ${session.appName} (${session.packageName})")
         sb.appendLine("Session Date: $dateStr")
+        sb.appendLine("Rules Version: ${session.rulesVersion}")
         sb.appendLine("Summary: ${buildPlainVerdict(session.appName, uniqueCount, trackerCount, criticalCount, confirmedCount, correlatedCount, false, false)}")
         sb.appendLine("External Servers: $uniqueCount | Trackers: $trackerCount | Unclassified (owner unverified): $ownerUnverifiedCount | High-Risk: $criticalCount | Confirmed Leaks: $confirmedCount | Correlated Risks: $correlatedCount")
         sb.appendLine("Traffic Volume: Sent ${formatBytes(session.totalBytesSent)} / Received ${formatBytes(session.totalBytesReceived)}")
@@ -409,7 +411,10 @@ object ReportExporter {
         canvas.drawText("ANDROIDGUARD PRIVACY AUDIT DOSSIER", 36f, y, titlePaint)
         y += 16f
         canvas.drawText("$auditScope | Generated: $dateStr", 36f, y, subtitlePaint)
-        y += 18f
+        y += 13f
+        val dossierRulesVersion = staticReport?.rules_version ?: dynamicSession?.rulesVersion ?: com.fyp.androidguard.BuildConfig.RULES_VERSION
+        canvas.drawText("Rules Version: $dossierRulesVersion", 36f, y, subtitlePaint)
+        y += 14f
         canvas.drawLine(36f, y, 559f, y, linePaint)
         y += 18f
 

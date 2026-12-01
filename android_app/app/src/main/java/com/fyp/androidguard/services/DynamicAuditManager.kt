@@ -338,6 +338,7 @@ object DynamicAuditManager {
             correlatedRiskCount = distinctFlows.count { it.correlatedRisk },
             totalBytesSent = totalSent,
             totalBytesReceived = totalRecv,
+            rulesVersion = com.fyp.androidguard.BuildConfig.RULES_VERSION,
             flows = distinctFlows
         )
     }

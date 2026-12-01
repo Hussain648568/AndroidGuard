@@ -57,10 +57,13 @@ class ThreatMatcher:
         if not dataset_path:
             json_candidate = os.path.join(base_dir, "datasets", "trackers", "threat_intelligence.json")
             db_candidate = os.path.join(base_dir, "datasets", "trackers", "threat_intelligence.db")
+            asset_candidate = os.path.join(base_dir, "android_app", "app", "src", "main", "assets", "threat_intelligence.json")
             if os.path.exists(json_candidate):
                 dataset_path = json_candidate
             elif os.path.exists(db_candidate):
                 dataset_path = db_candidate
+            elif os.path.exists(asset_candidate):
+                dataset_path = asset_candidate
             else:
                 dataset_path = None
 

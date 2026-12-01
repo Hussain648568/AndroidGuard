@@ -189,7 +189,7 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
         var cachedPdfCount by remember { mutableIntStateOf(ReportExporter.getCachedPdfCount(context)) }
         AlertDialog(
             onDismissRequest = { showServerDialog = false },
-            title = { Text("Server & Cache Settings", fontWeight = FontWeight.Bold) },
+            title = { Text("Server, Cache & About", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
@@ -224,6 +224,19 @@ fun AppContent(viewModel: MainViewModel = viewModel()) {
                             fontSize = 12.sp
                         )
                     }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "AndroidGuard v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Rules: ${BuildConfig.RULES_VERSION}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             confirmButton = {
@@ -1456,6 +1469,13 @@ fun ResultScreen(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Rules: ${report.rules_version ?: BuildConfig.RULES_VERSION}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF455A64)
+                )
             }
         }
 

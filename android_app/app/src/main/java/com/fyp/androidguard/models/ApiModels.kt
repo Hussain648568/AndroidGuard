@@ -66,6 +66,7 @@ data class AnalysisReport(
     val engine: String? = null,
     val sha256: String? = null,
     val cached: Boolean = false,
+    val rules_version: String? = null,
     val total_raw_findings: Int = 0,
     val definitive_leaks_count: Int = 0,
     val tier1_outcome: String? = null,

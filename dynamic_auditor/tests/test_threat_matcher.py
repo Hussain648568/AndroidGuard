@@ -239,7 +239,7 @@ def test_unknown_third_party_no_correlated_tag(matcher):
 
 
 def test_own_brand_cap_sensitivity_and_content_override():
-    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+    full_matcher = ThreatMatcher()
 
     def pkt(dom: str) -> ParsedPacket:
         return ParsedPacket(
@@ -293,7 +293,7 @@ def test_own_brand_cap_sensitivity_and_content_override():
 
 
 def test_token_level_keyword_matching():
-    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+    full_matcher = ThreatMatcher()
 
     def pkt(dom: str) -> ParsedPacket:
         return ParsedPacket(
@@ -313,7 +313,7 @@ def test_token_level_keyword_matching():
 
 
 def test_brand_token_first_party_inference():
-    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+    full_matcher = ThreatMatcher()
 
     def pkt(dom: str) -> ParsedPacket:
         return ParsedPacket(
@@ -375,7 +375,7 @@ def test_brand_token_first_party_inference():
 
 
 def test_v13_catalog_seeds_and_cdn_categories():
-    full_matcher = ThreatMatcher(dataset_path="datasets/trackers/threat_intelligence.json")
+    full_matcher = ThreatMatcher()
 
     def pkt(dom: str) -> ParsedPacket:
         return ParsedPacket(

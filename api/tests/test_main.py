@@ -82,6 +82,7 @@ def test_static_coverage_and_tier1_outcome(tmp_path):
         configured_timeout_seconds=180,
         blind_spots=[{"flag": "native_method"}] * 2 + [{"flag": "reflection"}] * 30,
     )
+    assert cov["rules_version"] == "v1.3.1-rules-frozen / b373848"
     assert cov["tier1_outcome"] == "timeout 180s"
     assert cov["configured_timeout_seconds"] == 180
     assert cov["static_coverage"] == "limited"

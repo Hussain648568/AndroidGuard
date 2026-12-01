@@ -2,6 +2,8 @@ import os
 import zipfile
 from typing import Any, Dict, List, Optional
 
+RULES_VERSION = os.getenv("ANDROIDGUARD_RULES_VERSION", "v1.3.1-rules-frozen / b373848")
+
 
 def inspect_apk_frameworks(apk_path: Optional[str]) -> List[str]:
     """Detects cross-platform runtimes whose bytecode/JS sits outside Dalvik DEX taint tracking."""
@@ -196,6 +198,7 @@ def assess_static_coverage(
     tier_label = "Tier-2 Fallback" if engine == "Fallback" else "Tier-1 FlowDroid"
 
     return {
+        "rules_version": RULES_VERSION,
         "tier1_outcome": tier1_outcome,
         "configured_timeout_seconds": int(configured_timeout_seconds),
         "static_coverage": coverage_status,
