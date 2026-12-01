@@ -132,3 +132,17 @@ def test_static_sources_by_category_counts(tmp_path):
     assert sbc["categories"] == {"Device Files & Storage": 1, "UNKNOWN": 2}
 
 
+def test_dashboard_home_and_summary():
+    home_res = client.get("/")
+    assert home_res.status_code == 200
+    assert "AndroidGuard Static Analysis Server" in home_res.text
+
+    sum_res = client.get("/api/v1/dashboard/summary")
+    assert sum_res.status_code == 200
+    payload = sum_res.json()
+    assert payload["rules_version"] == "v1.3.1-rules-frozen / b373848"
+    assert isinstance(payload["configured_timeout_seconds"], int)
+    assert isinstance(payload["jobs"], list)
+    assert isinstance(payload["cached_reports"], list)
+
+

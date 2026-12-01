@@ -5,11 +5,17 @@ import subprocess
 import hashlib
 import threading
 from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from api.coverage import assess_static_coverage, classify_tier1_failure
+from api.coverage import (
+    RULES_VERSION,
+    assess_static_coverage,
+    classify_tier1_failure,
+    summarize_static_sources_by_category,
+)
+from api.dashboard import DASHBOARD_HTML
 
 app = FastAPI(title="AndroidGuard Analysis API")
 
@@ -474,3 +480,77 @@ def cancel_analysis(run_id: str):
             "stage": "Analysis cancelled by user"
         }
     return {"run_id": run_id, "status": "cancelled"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard_home():
+    return HTMLResponse(content=DASHBOARD_HTML)
+
+
+@app.get("/api/v1/dashboard/summary")
+def dashboard_summary():
+    timeout_sec = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
+    jobs = []
+    active_count = 0
+    for rid, job in reversed(list(analysis_jobs.items())):
+        st = job.get("status", "unknown")
+        if st in ("queued", "running"):
+            active_count += 1
+        jobs.append({
+            "run_id": rid,
+            "sha256": job.get("sha256", ""),
+            "status": st,
+            "engine": job.get("engine"),
+            "stage": job.get("stage", ""),
+            "cached": bool(job.get("cached", False)),
+        })
+
+    cached_files = sorted(
+        CACHE_DIR.glob("*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    cached_reports = []
+    flowdroid_count = 0
+    fallback_count = 0
+    total_findings = 0
+
+    for cf in cached_files[:50]:
+        try:
+            with open(cf, "r", encoding="utf-8") as f:
+                rep = json.load(f)
+            engine = rep.get("engine", "Unknown")
+            if str(engine).lower() == "flowdroid":
+                flowdroid_count += 1
+            elif str(engine).lower() == "fallback":
+                fallback_count += 1
+            findings_cnt = int(rep.get("definitive_leaks_count", len(rep.get("findings", []))))
+            total_findings += findings_cnt
+            sbc = rep.get("static_sources_by_category") or summarize_static_sources_by_category(rep.get("findings", []))
+            apk_raw = rep.get("apk_path") or ""
+            apk_name = Path(apk_raw).name if apk_raw else "-"
+            cached_reports.append({
+                "sha256": rep.get("sha256") or cf.stem,
+                "apk_name": apk_name,
+                "engine": engine,
+                "tier1_outcome": rep.get("tier1_outcome") or ("success" if str(engine).lower() == "flowdroid" else "pre-v1.2 cache"),
+                "static_coverage": rep.get("static_coverage") or ("full" if str(engine).lower() == "flowdroid" else "tier2_heuristic"),
+                "identified_sources": int(sbc.get("identified_sensitive_paths", 0)),
+                "network_sink_paths": int(sbc.get("network_sink_paths", 0)),
+                "findings_count": findings_cnt,
+                "rules_version": rep.get("rules_version"),
+            })
+        except Exception:
+            continue
+
+    return {
+        "rules_version": RULES_VERSION,
+        "configured_timeout_seconds": timeout_sec,
+        "active_jobs_count": active_count,
+        "jobs": jobs[:30],
+        "cached_count": len(cached_files),
+        "flowdroid_count": flowdroid_count,
+        "fallback_count": fallback_count,
+        "total_findings_count": total_findings,
+        "cached_reports": cached_reports,
+    }
