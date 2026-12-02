@@ -9,10 +9,10 @@ In accordance with the completed FYP-I milestones, the formal test cases and emp
 To validate Iterations~1 and~2, the quality assurance methodology follows a multi-tiered \textbf{Testing Pyramid}:
 
 \begin{enumerate}
-    \item \textbf{Unit Testing (Pytest + Android JUnit):} Validates static analysis modules (\texttt{fallback\_analyzer/}), backend API & coverage logic (\texttt{api/tests/}), dynamic parser/matcher parity (\texttt{dynamic\_auditor/tests/}), and on-device Kotlin packet parsing and \texttt{correlatedRisk} rules (\texttt{DynamicPacketParserTest.kt}) across \textbf{49 domain tests} (41 Python \texttt{pytest} + 8 Android domain JUnit tests, excluding boilerplate \texttt{ExampleUnitTest}).
-    \item \textbf{Controlled Ground-Truth Evaluation Benchmark:} Executes \texttt{scripts/evaluate\_ground\_truth.py} with a strict split between synthetic ground-truth cases (asserting exact classification and severity, achieving \textbf{100.0\% precision, 100.0\% recall, and 0.0\% false positives}) and separate real-app regression checks (\textit{Bookkaru}, \textit{File Viewer}, \textit{LeakBench}).
-    \item \textbf{Real-Device Hardware Validation:} End-to-end execution on physical Android handsets against live Play Store applications (\textit{Bookkaru}, \textit{File Viewer}, \textit{Calculator}) connected to the FastAPI backend over Wi-Fi.
-    \item \textbf{Automated Continuous Integration (CI/CD):} Every push triggers GitHub Actions (\texttt{.github/workflows/python-ci.yml}) across Python 3.10, 3.11, and 3.12 environments.
+    \item \textbf{Unit Testing (Pytest + Android JUnit):} Validates static analysis modules (\texttt{fallback\_analyzer/}), backend API, dashboard, \& coverage logic (\texttt{api/tests/}), dynamic parser/matcher parity (\texttt{dynamic\_auditor/tests/}), and on-device Kotlin packet parsing and \texttt{correlatedRisk} rules (\texttt{DynamicPacketParserTest.kt}) across \textbf{58 domain tests} (49 Python \texttt{pytest} + 9 Android domain JUnit tests, excluding boilerplate \texttt{ExampleUnitTest}).
+    \item \textbf{Controlled Ground-Truth Evaluation Benchmark:} Executes \texttt{scripts/evaluate\_ground\_truth.py} with a strict split between 27+1 synthetic ground-truth cases (asserting exact classification and severity, achieving \textbf{100.0\% precision, 100.0\% recall, and 0.0\% false positives}) and 6/6 separate real-app regression checks (\textit{Bookkaru}, \textit{File Viewer}, \textit{LeakBench}).
+    \item \textbf{Real-Device Held-Out Validation (Rounds 1 \& 2):} End-to-end execution on physical Android handsets against live Play Store applications across Round~1 (6 apps, 106 hosts under \texttt{v1.2-rules-frozen}) and Round~2 (3 fresh apps: \textit{Golootlo}, \textit{KFC Pakistan}, \textit{Voice Recorder}, 50 hosts under \texttt{v1.3.1-rules-frozen}).
+    \item \textbf{Automated Continuous Integration \& Delivery (CI/CD):} GitHub Actions (\texttt{.github/workflows/python-ci.yml}) runs Python 3.10--3.12 unit suites, the ground-truth benchmark, Android JUnit \& debug APK builds, container image packaging (\texttt{Dockerfile} / GHCR), and tagged APK GitHub Releases.
 \end{enumerate}
 
 \section{Test Levels and Techniques}
@@ -83,28 +83,30 @@ Table~\ref{tab:test_cases_summary} details the ten core functional, failure-reco
 \section{Test Results}
 All ten functional and failure-recovery test cases achieved a \textbf{100\% pass rate}, with zero critical defects remaining open at the conclusion of Iteration 1.
 
-\subsection{Automated Pytest Execution Results}
-The automated verification suite comprising 19 unit and integration tests was executed locally and in continuous integration environments. Figure~\ref{fig:demo_test_suite_res} captures the test execution console output, showing all 19 tests passing cleanly in 2.87 seconds with zero failures.
+\subsection{Automated Pytest and Android JUnit Execution Results}
+At the Mid-FYP-I milestone, the automated verification suite comprised 19 Python tests (Figure~\ref{fig:demo_test_suite_res} shows that initial Iteration-1 execution passing in 2.87 seconds). Post-Mid development and Iteration~2 expanded the suite to \textbf{58 passing domain tests} (\textbf{49 Python \texttt{pytest}} + \textbf{9 Android domain JUnit tests} in \texttt{DynamicPacketParserTest.kt}, excluding boilerplate \texttt{ExampleUnitTest}):
+\begin{itemize}
+    \item \textbf{Fallback Static Analyzer (\texttt{fallback\_analyzer/tests/}):} 18 tests passing, validating zero-disk DEX/AXML scanning (\texttt{test\_dex\_scanner.py}: 3), proximity linking (\texttt{test\_linker.py}: 1), manifest parsing (\texttt{test\_manifest.py}: 1), Smali regex scanning (\texttt{test\_scanner.py}: 1), Axplorer permission scoring (\texttt{test\_scorer.py}: 5), and SuSi catalog loading (\texttt{test\_susi\_loader.py}: 7).
+    \item \textbf{Backend Gateway, Coverage \& Dashboard (\texttt{api/tests/test\_main.py}):} 8 tests passing, verifying uploads, invalid file rejections, status 404, cache hit/miss, cancellation (\texttt{/cancel/\{run\_id\}}), \texttt{tier1\_outcome}/\texttt{static\_coverage}, \texttt{static\_sources\_by\_category}, and web dashboard endpoints (\texttt{/} and \texttt{/api/v1/dashboard/summary}).
+    \item \textbf{Dynamic Auditor \& Parity Suite (\texttt{dynamic\_auditor/tests/}):} 23 tests passing, verifying Python/Kotlin reverse-DNS TLD parity (\texttt{test\_first\_party\_parity.py}: 2), DNS/TLS SNI/HTTP PII/raw-IP packet parsing (\texttt{test\_packet\_parser.py}: 5), and all threat intelligence rules, token-level keywords, hardened brand-token guards, and high-upload heuristics (\texttt{test\_threat\_matcher.py}: 16).
+    \item \textbf{Android On-Device JUnit Suite (\texttt{DynamicPacketParserTest.kt}):} 9 domain tests passing (plus 1 boilerplate \texttt{ExampleUnitTest}), validating Kotlin packet builder round-trips, UDP DNS parsing, DDNS/EasyPrivacy/DNS tunneling rules, \texttt{v1.3}/\texttt{v1.3.1} brand-token guards, and session metric 1:1 consistency.
+\end{itemize}
 
 \begin{figure}[htbp]
     \centering
     \includegraphics[width=0.90\textwidth]{ThesisFigs/demo_test_suite.png}
-    \caption{Automated Pytest Verification Suite Execution (19 Passed in 2.87 Seconds)}
+    \caption{Mid-FYP-I Automated Pytest Execution Baseline (19 Passed; Expanded to 49 Pytest + 9 Android Domain JUnit in FYP-I Final)}
     \label{fig:demo_test_suite_res}
 \end{figure}
 
-The automated test suite verifies five major subsystems:
-\begin{itemize}
-    \item \textbf{REST Gateway Contracts (\texttt{api/tests/test\_main.py}):} 4 tests passing, verifying binary uploads, invalid file rejections, status 404 handling, and cache check queries.
-    \item \textbf{Smali AST Scanner (\texttt{fallback\_analyzer/tests/test\_scanner.py}):} 1 test passing, confirming accurate regex extraction of method invocations.
-    \item \textbf{Proximity Linker (\texttt{fallback\_analyzer/tests/test\_linker.py}):} 1 test passing, confirming structural level classification across Levels 1--4.
-    \item \textbf{Manifest Parser (\texttt{fallback\_analyzer/tests/test\_manifest.py}):} 1 test passing, verifying binary XML decoding and permission extraction.
-    \item \textbf{Confidence Scorer (\texttt{fallback\_analyzer/tests/test\_scorer.py}):} 5 tests passing, verifying high-confidence scoring, Level-3 downgrading, and missing permission penalties.
-    \item \textbf{SuSi Catalog Loader (\texttt{fallback\_analyzer/tests/test\_susi\_loader.py}):} 7 tests passing, verifying primitives, arrays, object types, generics, and comment parsing.
-\end{itemize}
-
-\subsection{Continuous Integration (CI/CD) Pipeline Results}
-Figure~\ref{fig:test_cicd_pipeline} illustrates the automated GitHub Actions CI/CD workflow executed upon code commits. The pipeline builds and validates the codebase across a matrix of Python 3.10, 3.11, and 3.12 runners on Ubuntu virtual environments, verifying test suite execution, code linting, and API contract compliance.
+\subsection{Continuous Integration and Delivery (CI/CD) Pipeline}
+Figure~\ref{fig:test_cicd_pipeline} illustrates the automated GitHub Actions CI/CD workflow (\texttt{.github/workflows/python-ci.yml}) initiated during Iteration~1 across Python 3.10, 3.11, and 3.12. For FYP-I Final, the workflow and repository containerization (\texttt{Dockerfile}) were expanded into a full four-job CI/CD pipeline:
+\begin{enumerate}
+    \item \textbf{\texttt{test-backend-and-static-engine}:} Executes all 49 \texttt{pytest} tests and \texttt{scripts/evaluate\_ground\_truth.py} across Python 3.10, 3.11, and 3.12 using the tracked asset fallback catalog.
+    \item \textbf{\texttt{build-and-test-android}:} Compiles the Kotlin client under JDK~21 and the Android SDK, runs \texttt{:app:testDebugUnitTest :app:assembleDebug}, and uploads JUnit XML reports and \texttt{app-debug.apk} as workflow artifacts.
+    \item \textbf{\texttt{container-build-and-deploy}:} Builds the FastAPI server image from \texttt{Dockerfile} (\texttt{python:3.12-slim}), runs container import smoke tests on pull requests, and publishes images to GitHub Container Registry (\texttt{ghcr.io}) on \texttt{main} and tag pushes.
+    \item \textbf{\texttt{release-artifacts}:} Automatically attaches \texttt{app-debug.apk} and its SHA-256 digest to a GitHub Release on tagged builds (\texttt{v*} / \texttt{fyp*}).
+\end{enumerate}
 
 \begin{figure}[htbp]
     \centering
@@ -139,7 +141,7 @@ Table~\ref{tab:acceptance_validation} provides the acceptance validation matrix,
 \hline
 \textbf{AC-06} & Generate separate Static and layman Unified PDF dossiers cleanly. & Tested via \texttt{ReportExporter.kt} and \texttt{PdfPreviewDialog.kt}; A4 dossiers render cleanly with cache deletion support. & \textbf{Accepted} \\
 \hline
-\textbf{AC-07} & Maintain 100\% automated test \& ground-truth benchmark pass rate. & 41/41 Python \texttt{pytest} + 8/8 Android domain JUnit tests (excluding \texttt{ExampleUnitTest}); synthetic ground-truth split passes 100\% (100\% P/R, 0\% FPR). & \textbf{Accepted} \\
+\textbf{AC-07} & Maintain 100\% automated test \& ground-truth benchmark pass rate. & 49/49 Python \texttt{pytest} + 9/9 Android domain JUnit tests (58 domain tests, excl.\ \texttt{ExampleUnitTest}); synthetic ground-truth split (27+1) passes 100\% (100\% P/R, 0\% FPR) and 6/6 regressions pass. & \textbf{Accepted} \\
 \hline
 \textbf{AC-08} & Capture non-root per-app dynamic flows accurately without packet inflation. & Verified live on \textit{Bookkaru}: detected 10 unique servers and 4 trackers (PostHog 284.2\,KB, Meta, Firebase) with 1:1 count parity. & \textbf{Accepted} \\
 \hline
@@ -147,13 +149,20 @@ Table~\ref{tab:acceptance_validation} provides the acceptance validation matrix,
 }
 \end{table}
 
-\section{Iteration 2 Ground-Truth Benchmark and Real-App Case Studies}
-To eliminate speculative claims and avoid tuning bias in headline metrics, Iteration~2 evaluation strictly separates synthetic benchmarks from real-app regressions:
+\section{Iteration 2 Ground-Truth Benchmark, Held-Out Rounds, and Clean-Machine Verification}
+To eliminate speculative claims and avoid tuning bias in headline metrics, Iteration~2 evaluation strictly separates synthetic benchmarks, regression checks, and frozen-rule live rounds (evidence archived in \texttt{docs/evidence/}):
 
 \begin{enumerate}
-    \item \textbf{Controlled Ground-Truth Evaluation (\texttt{scripts/evaluate\_ground\_truth.py}):} Evaluates synthetic ground-truth cases (asserting exact classification, severity, and \texttt{correlatedRisk}, covering cleartext HTTP PII, sensitive vs.\ DB vs.\ files-only correlation grading, own-brand root cap, \texttt{Content} keyword override, URLhaus/DDNS/webhook bins, DNS tunneling heuristic thresholds $>50$/$>100$ below RFC~1035 limits 63/253, and coverage-limited Tier-2 metadata), separated from real-app regression checks. Synthetic result: \textbf{100.0\% Precision, 100.0\% Recall, 0.0\% False-Positive Rate}.
-    \item \textbf{Real Play Store App Case Study 1 --- \textit{Bookkaru} (\texttt{com.bookkaru}):} Live VPN captured 10 unique external servers (380.2\,KB uploaded / 16.38\,MB downloaded), isolating 4 real trackers (\texttt{eu.i.posthog.com} uploading 284.2\,KB, \texttt{eu-assets.i.posthog.com}, \texttt{graph.facebook.com}, \texttt{firebaselogging-pa.googleapis.com}), correctly classifying \texttt{app.bookkaru.com} as benign first-party, and leaving benign Google cloud services unflagged. Because Bookkaru's analytics run inside React Native JS bundles invisible to native Smali scanning, static analysis detected local file flows while dynamic VPN caught the PostHog telemetry---empirically validating AndroidGuard's hybrid design.
-    \item \textbf{Real Play Store App Case Study 2 --- \textit{File Viewer}:} Revealed early over-promotion of benign font CDNs (\texttt{fonts.gstatic.com}) and non-network internal sinks (\texttt{Intent.setAction}). Applying CDN separation and \texttt{isNetworkSink()} filtering reduced spurious ``Verified Exfiltration'' false alerts to zero.
+    \item \textbf{Controlled Ground-Truth Evaluation (\texttt{scripts/evaluate\_ground\_truth.py}):} Evaluates 27+1 synthetic ground-truth cases (asserting exact classification, severity, and \texttt{correlatedRisk}, covering cleartext HTTP PII, sensitive vs.\ DB vs.\ files-only correlation grading, own-brand root cap, \texttt{Content} keyword override, hardened brand-token guards, URLhaus/DDNS/webhook bins, DNS tunneling thresholds $>50$/$>100$ below RFC~1035 limits 63/253, and coverage-limited Tier-2 metadata), separated from 6/6 real-app regression checks. Synthetic result: \textbf{TP=15, TN=12, FP=0, FN=0, 100.0\% Precision, 100.0\% Recall, 0.0\% False-Positive Rate}.
+    \item \textbf{Baseline Physical Validation (\textit{Bookkaru}, \textit{File Viewer}, \textit{Yango}, \textit{LeakBench}):} On \textit{Bookkaru} (\texttt{com.bookkaru}), live VPN captured 10 unique servers (380.2\,KB sent / 16.38\,MB received), isolating 4 real trackers (\texttt{eu.i.posthog.com} uploading 284.2\,KB, \texttt{eu-assets.i.posthog.com}, \texttt{graph.facebook.com}, \texttt{firebaselogging-pa.googleapis.com}), correctly classifying \texttt{app.bookkaru.com} as first-party, and leaving benign Google cloud services unflagged despite React Native JS blindness in static code. On \textit{File Viewer}, CDN separation and \texttt{isNetworkSink()} filtering reduced spurious ``Verified Exfiltration'' false alerts to zero.
+    \item \textbf{Round-1 Held-Out Live Audit (\texttt{v1.2-rules-frozen} / \texttt{6c8efa4}):} Audited 6 applications totaling \textbf{106 live hosts} (\textit{inDrive}: 29, \textit{NetMirror}: 18, \textit{Qibla Direction}: 27, \textit{File Viewer}: 26, \textit{LeakBench}: 5, \textit{Samsung Calendar}: 1), yielding \textbf{0 false HIGH alerts} across the 5 Play Store apps and \textbf{41/41 tracker label precision} (89\% recall across those 5 apps; the 5 missed SDK seeds plus token keywords, brand-token inference, and files-only \texttt{correlatedRisk} suppression were refined in \texttt{v1.3}, after which these 6 apps transitioned to regression-only status).
+    \item \textbf{Round-2 Held-Out Live Audit (\texttt{v1.3.1-rules-frozen} / \texttt{b373848}):} Audited 3 fresh Play Store apps totaling \textbf{50 live hosts} with exported A4 PDF dossiers stamped \texttt{v1.3.1-rules-frozen}:
+    \begin{itemize}
+        \item \textit{Golootlo} (\texttt{com.menuspring.eet.golootlo}, 15 hosts): Detected 5 trackers (including Microsoft Clarity \texttt{l.clarity.ms} uploading 278.0\,KB), inferred \textbf{5/5 \texttt{*.golootlo.pk}} hosts as first-party, produced \textbf{0 false HIGH} alerts, and surfaced two FYP-II backlog gaps (\texttt{crashlyticsreports-pa.googleapis.com} token miss and shared tenant \texttt{golootlo-prod.firebaseio.com}).
+        \item \textit{KFC Pakistan} (\texttt{io.bramerz.kfc}, 17 hosts): Flagged Flutter native static coverage limits (\texttt{limited: Flutter native bundle}), detected 2 trackers, left 10 YouTube/Google CDNs at benign/low with \textbf{0 false HIGH} alerts, surfaced leftover public mock APIs (\texttt{jsonplaceholder.typicode.com}, \texttt{fakestoreapi.com}, \texttt{dummyapi.online}) and \texttt{cdn-img-kfc.simx.au} / \texttt{mobile.kfcpakistan.com} (motivating download-ratio weighting and Play Store domain verification for FYP-II).
+        \item \textit{Voice Recorder} (\texttt{com.first75.voicerecorder2}, 18 hosts): Detected 9 trackers (AdMob, DoubleClick, Meta, Pangle \texttt{pangle.io}) with \textbf{0 false HIGH} alerts, and surfaced 3 ByteDance Pangle sibling domains (\texttt{tiktokpangle.us}, \texttt{pglstatp.com}, \texttt{byteoversea.com}) queued for FYP-II blocklist expansion.
+    \end{itemize}
+    \item \textbf{Clean-Machine Fresh-Clone Verification (\texttt{fyp1-final}):} Re-cloned \texttt{origin/main} into an isolated temporary workspace without \texttt{datasets/}; a clean Python virtual environment passed all 49 \texttt{pytest} tests and \texttt{evaluate\_ground\_truth.py} using the tracked asset catalog, while Gradle (\texttt{:app:testDebugUnitTest :app:assembleDebug}) passed all 9 \texttt{DynamicPacketParserTest} cases (plus 1 \texttt{ExampleUnitTest}) and assembled \texttt{app-debug.apk} (20,300,061 bytes) once \texttt{local.properties}/\texttt{ANDROID\_HOME} was configured.
 \end{enumerate}
 
 \section{Edge and Failure Cases}
@@ -220,6 +229,6 @@ At the conclusion of FYP-1 (Iterations~1 and~2), the validation status of Androi
 
 \begin{itemize}
     \item \textbf{Operational Stability:} Both static failover and non-root per-app VPN inspection run stably on physical Android hardware and emulators without root privileges or target APK tampering.
-    \item \textbf{Empirical \& Regression Safety:} 49 domain tests (41 Python + 8 Android domain JUnit, excluding \texttt{ExampleUnitTest}) and the split synthetic ground-truth benchmark pass at 100\%, supplemented by continuous GitHub Actions CI/CD across Python 3.10--3.12.
-    \item \textbf{FYP-1 Milestone Fulfillment:} All functional requirements allocated to Iterations~1 and~2 have been implemented, verified on real Play Store apps (\textit{Bookkaru}, \textit{File Viewer}, \textit{Calculator}), and reconciled across documentation, establishing a clean baseline for FYP-2 policy scraping and LLM compliance mapping.
+    \item \textbf{Empirical \& Regression Safety:} 58 domain tests (49 Python \texttt{pytest} + 9 Android domain JUnit tests, excluding \texttt{ExampleUnitTest}) and the split synthetic ground-truth benchmark (27+1 synthetic + 6/6 regressions) pass at 100\%, backed by Round-1 and Round-2 held-out audits, clean-machine clone verification, and multi-job GitHub Actions CI/CD (\texttt{Dockerfile}, Android APK artifacts, and tagged releases).
+    \item \textbf{FYP-1 Milestone Fulfillment:} All functional requirements allocated to Iterations~1 and~2 have been implemented, frozen under \texttt{v1.3.1-rules-frozen} and \texttt{fyp1-final}, and documented alongside a clear FYP-2 backlog (\texttt{docs/BACKLOG\_FYP2.md}) for policy scraping and LLM compliance mapping.
 \end{itemize}

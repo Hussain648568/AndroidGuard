@@ -41,5 +41,43 @@ Early device testing on real Play Store apps demonstrated two critical false-pos
 \begin{itemize}
     \item \textbf{1:1 Endpoint Consistency:} \texttt{DynamicAuditManager} consolidates live telemetry inside \texttt{uniqueEndpointsMap} so UI metrics (\textit{External Servers}, \textit{Trackers}, \textit{Unclassified (owner unverified)}) match deduplicated endpoint cards 1:1.
     \item \textbf{Resilient Execution:} \texttt{ApiClient.kt} provides a local-dev multi-host fallback chain (\texttt{customServerHost}, \texttt{10.0.2.2}, \texttt{127.0.0.1}, LAN IP) with pre-scan status checks (\textit{Server Connected}/\textit{Offline}), sequential multi-app static queuing, active job cancellation (\texttt{POST /api/v1/cancel/\{run\_id\}}), and pending job persistence across app restarts.
-    \item \textbf{Separated Dossiers & In-App Preview:} \texttt{ReportExporter.kt} synthesizes a plain-English \textit{Executive Privacy Summary}, keeps \textbf{Unified Audits} focused on live endpoints and correlated/confirmed risks (omitting raw internal Smali dumps), keeps \textbf{Standalone Static PDFs} separate, provides an on-device \texttt{PdfRenderer} viewer (\texttt{PdfPreviewDialog.kt}), and lets users clear cached PDFs from History or Settings.
+    \item \textbf{Separated Dossiers \& In-App Preview:} \texttt{ReportExporter.kt} synthesizes a plain-English \textit{Executive Privacy Summary}, keeps \textbf{Unified Audits} focused on live endpoints and correlated/confirmed risks (omitting raw internal Smali dumps), keeps \textbf{Standalone Static PDFs} separate, provides an on-device \texttt{PdfRenderer} viewer (\texttt{PdfPreviewDialog.kt}), and lets users clear cached PDFs from History or Settings.
 \end{itemize}
+
+\section{Rule Refinements and Version Freeze (\texttt{v1.3} \& \texttt{v1.3.1-rules-frozen})}
+Following Round-1 held-out device testing under \texttt{v1.2-rules-frozen} (\texttt{6c8efa4}), several empirical false positives and blind spots were resolved in \texttt{v1.3} (\texttt{0eebcd1}) and hardened in \texttt{v1.3.1-rules-frozen} (\texttt{b373848}) strictly in Python/Kotlin parity before Round-2 testing:
+\begin{itemize}
+    \item \textbf{Token-Level Tracker Keyword Matching:} DNS labels are split on \texttt{.}, \texttt{-}, and \texttt{\_} and matched against exact tracker tokens (\texttt{ad}, \texttt{ads}, \texttt{analytics}, \texttt{telemetry}, \texttt{metrics}, \texttt{pixel}, \texttt{tracking}, \texttt{tracker}, \texttt{logging}, \texttt{beacon}, \texttt{stats}) or controlled suffixes (\texttt{appmetrica}, \texttt{crashlytics}, \texttt{doubleclick}, \texttt{adservice}, \texttt{adserver}, \texttt{adsdk}), preventing false keyword triggers such as \texttt{issuetracker.google.com}.
+    \item \textbf{Hardened Brand-Token First-Party Inference:} Applied \emph{only after} all URLhaus, DDNS, webhook, Disconnect.me, EasyPrivacy, and CDN checks pass. Distinctive tokens ($\ge 5$ chars, excluding generic and stoplist words) match a domain's registrable label ($\ge 5$ chars) only if it equals the token or the token plus/minus one backend word from \texttt{\{app, apps, api, cdn, cloud, mobile, services\}}, and is never applied to free/suspicious TLDs (\texttt{.xyz}, \texttt{.top}, \texttt{.tk}, \texttt{.click}, etc.) or threat feeds.
+    \item \textbf{Files-Only Correlation Guard \& High-Upload Note:} Generic \textit{Device Files \& Storage} sources no longer trigger \texttt{correlatedRisk} (preventing spurious correlation alerts on local file-utility apps), while unclassified external hosts uploading $\ge 100$\,KB and $\ge 5\times$ the session peer median receive a non-escalating manual review note (\textit{``Unclassified, high upload volume: review manually''}).
+    \item \textbf{Catalog Seeds \& Rules Provenance:} Added explicit mobile attribution/ad-tech seeds (\texttt{appsflyersdk.com}, \texttt{adikteev.com}) and public JS/media CDNs (\texttt{code.jquery.com}, \texttt{cdnjs.cloudflare.com}, \texttt{unpkg.com}, \texttt{cdn.jsdelivr.net}, \texttt{ssl-images-amazon.com}, \texttt{nflxso.net}) in \texttt{threat\_intelligence.json} (v1.3.0), and embedded \texttt{rules\_version} (\texttt{v1.3.1-rules-frozen / b373848}) in every report JSON, PDF dossier header, and the app's About/Settings screen.
+\end{itemize}
+
+\section{Server Web Dashboard (\texttt{api/dashboard.py})}
+To complement the mobile client and REST Swagger docs (\texttt{/docs}), the FastAPI gateway serves a zero-dependency status and cache inspection dashboard at \texttt{GET /} backed by \texttt{GET /api/v1/dashboard/summary}. The dashboard displays live queue counts, active \texttt{rules\_version}, the configured Tier-1 FlowDroid timeout, recent jobs, and a cached-report table exposing engine type, \texttt{tier1\_outcome}, \texttt{static\_coverage}, identified sensitive path counts, and a raw JSON viewer modal.
+
+\section{Summary of Evolution Since the Mid-FYP-I Report}
+Table~\ref{tab:post_mid_changes} summarizes every concrete architectural, algorithmic, operational, and verification change implemented after the Mid-FYP-I evaluation through \texttt{fyp1-final}.
+
+\begin{table}[htbp]
+\centering
+\caption{Exact Evolution Since Mid-FYP-I Evaluation Report}
+\label{tab:post_mid_changes}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|p{5cm}|p{6.5cm}|}
+\hline
+\textbf{Area} & \textbf{Mid-FYP-I Baseline (Iteration 1)} & \textbf{Final FYP-I State (Post-Mid Refinements + Iteration 2)} \\
+\hline
+\textbf{Tier-1 \& Tier-2 Static} & 30-min (1800\,s) FlowDroid ceiling; \texttt{Apktool} Smali extraction on fallback. & Configurable 180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}; zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}); \texttt{tier1\_outcome}, \texttt{static\_coverage}, and \texttt{static\_sources\_by\_category} telemetry. \\
+\hline
+\textbf{Dynamic Capture} & Planned for FYP-I Final; not yet integrated. & Non-root per-app \texttt{VpnService} (\texttt{addAllowedApplication}); active QUIC (\texttt{UDP:443}) \& IPv6 fallback to IPv4; DNS, TLS SNI, HTTP PII, and raw IP extraction. \\
+\hline
+\textbf{Threat Feeds \& Rules} & SuSi + Axplorer static datasets only. & 4-feed catalog (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhooks/CDNs); frozen rules \texttt{v1.2} $\rightarrow$ \texttt{v1.3} $\rightarrow$ \texttt{v1.3.1-rules-frozen}; \texttt{rules\_version} provenance. \\
+\hline
+\textbf{Backend Concurrency \& UI} & Background task queue without cancel/dashboard; static-only PDFs. & Single-tenant semaphore + SHA-256 deduplication; \texttt{POST /api/v1/cancel/\{run\_id\}}; sequential client scan queue; web dashboard (\texttt{GET /}); Unified A4 PDFs + \texttt{PdfPreviewDialog}. \\
+\hline
+\textbf{Verification \& CI/CD} & 19 Python tests across Python 3.10--3.12 only. & 58 domain tests (49 \texttt{pytest} + 9 Android JUnit); 27+1 synthetic + 6 regression benchmark; Round-1 (106 hosts) \& Round-2 (50 hosts) live audits; clean-machine build; Android APK + Docker GHCR + tagged Release CI/CD. \\
+\hline
+\end{tabular}%
+}
+\end{table}

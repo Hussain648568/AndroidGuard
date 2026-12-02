@@ -59,7 +59,7 @@ Given the complex computing challenges inherent in reverse engineering, static t
 
 \begin{enumerate}
     \item \textbf{Iteration 1: Resilient Multi-Tier Static Analysis (Mid FYP-I --- Completed):} Establishes the static analysis baseline, integrating FlowDroid (Tier~1) with the custom Smali AST Fallback Analyzer (Tier~2), Axplorer permission mapping, client-side SHA-256 caching, and the native Android user interface.
-    \item \textbf{Iteration 2: On-Device Dynamic Network Auditing & Hybrid Correlation (Final FYP-I --- Completed):} Implements local Android \texttt{VpnService} per-app routing via \texttt{addAllowedApplication()}, DNS and TLS SNI metadata extraction with QUIC/IPv6 fallback to IPv4, plaintext HTTP PII inspection, 4-feed threat intelligence matching, static-to-dynamic correlation, and unified layman-readable PDF dossiers.
+    \item \textbf{Iteration 2: On-Device Dynamic Network Auditing \& Hybrid Correlation (Final FYP-I --- Completed):} Implements local Android \texttt{VpnService} per-app routing via \texttt{addAllowedApplication()}, DNS and TLS SNI metadata extraction with QUIC/IPv6 fallback to IPv4, plaintext HTTP PII inspection, 4-feed threat intelligence matching, static-to-dynamic correlation, and unified layman-readable PDF dossiers.
     \item \textbf{Iteration 3: Automated Privacy Policy and Store Scraping (Mid FYP-II --- Planned):} Builds an automated web scraping pipeline to extract developer privacy policy text and Google Play Store Data Safety Sections (DSS), handling missing policy edge cases as direct evidence of privacy violations.
     \item \textbf{Iteration 4: LLM Policy-to-Behavior Compliance Mapping (Final FYP-II --- Planned):} Deploys a Large Language Model prompt pipeline that maps observed static and runtime network flows against scraped Google Play DSS and legal policy disclosures to automatically identify undeclared collection practices.
 \end{enumerate}
@@ -89,12 +89,13 @@ All deliverables for Iteration~1 have been completed, integrated, and verified w
 Iteration~2 constituted the second major delivery phase, successfully completed and verified for the BS FYP-I Final Evaluation.
 
 \subsection{Objectives and Delivered Capabilities of Iteration 2}
-The primary objective of Iteration~2 was to build on-device non-root dynamic network monitoring, integrate multi-source threat intelligence, correlate runtime traffic conservatively against static findings, and unify client reporting:
+The primary objective of Iteration~2 was to build on-device non-root dynamic network monitoring, integrate multi-source threat intelligence, correlate runtime traffic conservatively against static findings, and harden reliability, reporting, and CI/CD after the Mid-FYP-I defense:
 \begin{itemize}
-    \item \textbf{Non-Root Local VPN Tunnel:} Implemented \texttt{AndroidGuardVpnService} using Android \texttt{VpnService} with per-app package isolation via \texttt{addAllowedApplication(packageName)} and protected socket relays.
-    \item \textbf{Metadata \& Cleartext Inspection (With QUIC/IPv6 Fallback):} Implemented \texttt{DynamicPacketParser} to extract IPv4 DNS QNAMEs, TLS \texttt{ClientHello} SNI hostnames, raw socket connections, and cleartext HTTP PII leaks (dropping \texttt{UDP:443} QUIC and routing/dropping IPv6 to maintain IPv4 TLS SNI observability without breaking certificate pinning).
-    \item \textbf{Multi-Feed Threat Catalog:} Ingested Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, DDNS tunneling suffixes, webhook bins, and mobile ad SDKs via \texttt{scripts/fetch\_threat\_datasets.py}.
-    \item \textbf{Two-Tier Correlation \& Unified PDF Reporting:} Built static privacy-to-network sink filtering, \textit{Confirmed Cleartext Leak} vs.\ \textit{Correlated Leak Risk} labeling, single-source endpoint deduplication, sequential static scan queuing/cancellation, and an on-device PDF preview dialog.
+    \item \textbf{Non-Root Local VPN Tunnel:} Implemented \texttt{AndroidGuardVpnService} using Android \texttt{VpnService} with per-app package isolation via \texttt{addAllowedApplication(packageName)} and protected UDP/TCP socket relays.
+    \item \textbf{Metadata \& Cleartext Inspection (With QUIC/IPv6 Fallback):} Implemented \texttt{DynamicPacketParser} to extract IPv4 DNS QNAMEs, TLS \texttt{ClientHello} SNI hostnames, raw socket connections, and cleartext HTTP PII leaks (dropping \texttt{UDP:443} QUIC and routing/dropping IPv6 to enforce IPv4 TCP fallback without breaking certificate pinning).
+    \item \textbf{Multi-Feed Threat Catalog:} Ingested Disconnect.me (4,503 entries incl.\ SDK seeds), EasyPrivacy (42,630 domains), Abuse.ch URLhaus (134,215 C2 domains), 27 DDNS suffixes, 9 webhook bins, 9 suspicious ports, and 16 benign CDNs via \texttt{scripts/fetch\_threat\_datasets.py}.
+    \item \textbf{Frozen Rule Engine (\texttt{v1.2} $\rightarrow$ \texttt{v1.3} $\rightarrow$ \texttt{v1.3.1-rules-frozen}):} Added strict reverse-DNS and hardened brand-token first-party inference, token-level tracker keywords, source-sensitivity \texttt{correlatedRisk} (excluding generic file I/O), high-upload unclassified review notes, and immutable \texttt{rules\_version} tagging.
+    \item \textbf{Post-Mid Static, UX \& Server Upgrades:} Replaced disk-heavy default static fallback with zero-disk in-memory DEX/AXML scanning (\texttt{dex\_scanner.py}, falling back to \texttt{apktool}); lowered default Tier-1 timeout from 1800\,s to configurable 180\,s (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}) with persistent \texttt{tier1\_outcome} and \texttt{static\_coverage}; added single-tenant locking, sequential client queue, \texttt{POST /api/v1/cancel/\{run\_id\}}, server web dashboard (\texttt{GET /}), unified A4 PDF dossiers with \texttt{PdfPreviewDialog}, and expanded CI/CD (\texttt{Dockerfile}, Android JUnit/APK build, tagged releases).
 \end{itemize}
 
 \section{Work Breakdown and Responsibilities}
@@ -167,7 +168,34 @@ Automated CI/CD Test Suite & Mid FYP-I & 100\% & 19/19 tests passing across Pyth
 }
 \end{table}
 
-All planned deliverables for Iteration~1 have been completed on schedule, providing a solid foundation for dynamic network analysis in Iteration~2.
+All planned deliverables for Iteration~1 have been completed on schedule, providing a solid foundation for dynamic network analysis in Iteration~2. Table~\ref{tab:progress_against_plan_iter2} documents all post-Mid Iteration~2 deliverables completed through the \texttt{fyp1-final} freeze.
+
+\begin{table}[htbp]
+\centering
+\caption{Planned vs. Actual Deliverables for Iteration 2 and Post-Mid Refinements (Final FYP-I)}
+\label{tab:progress_against_plan_iter2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|l|c|l|}
+\hline
+\textbf{Deliverable / Enhancement} & \textbf{Milestone} & \textbf{Status} & \textbf{Post-Mid Achievement and Remarks} \\
+\hline
+Non-Root Per-App \texttt{VpnService} & Final FYP-I & 100\% & Package-isolated TUN (\texttt{addAllowedApplication}) + protected UDP/TCP relay. \\
+\hline
+Protocol Parser \& QUIC/IPv6 Fallback & Final FYP-I & 100\% & IPv4 DNS, TLS SNI, HTTP PII, raw IP; drops \texttt{UDP:443} \& blackholes IPv6. \\
+\hline
+4-Feed Threat Catalog (\texttt{v1.3.0}) & Final FYP-I & 100\% & Disconnect.me, EasyPrivacy, URLhaus, DDNS, webhook bins, CDNs, SDK seeds. \\
+\hline
+Hardened Correlation \& Rule Freeze & Final FYP-I & 100\% & Token keywords, hardened brand-token (\texttt{v1.3.1-rules-frozen}), sensitivity grading. \\
+\hline
+Post-Mid Static \& Queue Hardening & Final FYP-I & 100\% & In-memory DEX/AXML fast path, 180\,s default Tier-1 timeout, \texttt{tier1\_outcome}, cancel API. \\
+\hline
+Unified PDFs, Dashboard \& Provenance & Final FYP-I & 100\% & Layman Unified A4 PDFs, \texttt{PdfPreviewDialog}, \texttt{GET /} dashboard, \texttt{rules\_version}. \\
+\hline
+Expanded Tests, Benchmarks \& CI/CD & Final FYP-I & 100\% & 58 domain tests (49 \texttt{pytest} + 9 JUnit), 27+1 benchmark, Round 1/2, Docker + APK CI/CD. \\
+\hline
+\end{tabular}%
+}
+\end{table}
 
 \section{Delays, Deviations and Recovery Plan}
 During the execution of Iteration~1, the engineering team encountered three technical deviations from the initial project plan. Each deviation was transparently addressed and resolved through concrete recovery actions:

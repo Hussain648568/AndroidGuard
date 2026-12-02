@@ -61,17 +61,17 @@ To properly document the system requirements, the following eight core use cases
     \item \textbf{Main Success Scenario (Tier 1 Success):}
     \begin{enumerate}
         \item Backend assigns a unique \texttt{run\_id} and writes the binary to \texttt{runs/uploads/}.
-        \item Server launches FlowDroid within an isolated 15\,GB JVM harness bounded by a 30-minute safety timeout ceiling.
+        \item Server launches FlowDroid within an isolated 15\,GB JVM harness bounded by a configurable safety timeout ceiling (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}, defaulting to 180\,s post-Mid; originally 30 minutes in Iteration~1).
         \item FlowDroid successfully constructs the Interprocedural Finite Distributive Subset (IFDS) taint graph and writes findings to XML.
-        \item Server parses the XML findings and saves the result to the cache store.
+        \item Server parses the XML findings, records \texttt{tier1\_outcome = "success"}, attaches coverage/rules metadata, and saves the result to the cache store.
     \end{enumerate}
     \item \textbf{Alternative Flow (Tier 1 OOM or Timeout $\rightarrow$ Failover to Tier 2):}
     \begin{enumerate}
-        \item If FlowDroid exhausts memory (OOM) or exceeds 30 minutes on a large APK (e.g., YouTube), the execution watchdog intercepts the failure.
+        \item If FlowDroid exhausts memory (OOM) or exceeds the configured timeout ceiling on a large APK (e.g., YouTube), the execution watchdog terminates the process tree and records \texttt{tier1\_outcome}.
         \item The server updates the job stage to inform the client of failover.
-        \item The server automatically engages the Tier-2 Smali AST Fallback Analyzer.
-        \item The fallback engine decompiles the APK via \texttt{Apktool}, streams Smali instructions line-by-line using multiprocessing regex scanning, and links sources to sinks across Levels 1--3 proximity boundaries.
-        \item Complete findings are generated without crashing.
+        \item The server automatically engages the Tier-2 Fallback Analyzer.
+        \item The fallback engine prioritizes zero-disk in-memory \texttt{classes*.dex} and binary \texttt{AndroidManifest.xml} scanning (\texttt{dex\_scanner.py}, falling back to \texttt{Apktool} Smali streaming if needed) and links sources to sinks across Levels 1--3 proximity boundaries.
+        \item Complete findings and \texttt{static\_coverage} metadata are generated without crashing.
     \end{enumerate}
     \item \textbf{Postconditions:} A verified static findings report is stored on disk with a zero-crash operational guarantee.
 \end{itemize}
@@ -175,7 +175,7 @@ The functional requirements of AndroidGuard are structured across five architect
 \subsection{Dual-Tier Static Analysis Subsystem}
 \begin{itemize}
     \item \textbf{FR-11 (FlowDroid Tier 1 Execution):} The system shall execute FlowDroid static taint analysis within an isolated JVM process configured with a 15\,GB heap allocation (\texttt{-Xmx15g}).
-    \item \textbf{FR-12 (Execution Safety Ceiling):} The system shall enforce a strict 30-minute (1800-second) timeout ceiling on FlowDroid execution, cleanly terminating the JVM process upon timeout expiry.
+    \item \textbf{FR-12 (Execution Safety Ceiling):} The system shall enforce a configurable safety timeout ceiling on FlowDroid execution (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}, defaulting to 180\,s and extensible up to 1800\,s), cleanly terminating the JVM process tree and persisting \texttt{tier1\_outcome} upon expiry.
     \item \textbf{FR-13 (Automated Engine Failover):} If FlowDroid crashes due to an out-of-memory error or exceeds the timeout ceiling, the orchestrator shall automatically engage the Tier-2 Fallback Analyzer.
     \item \textbf{FR-14 (Smali Bytecode Disassembly):} The fallback analyzer shall decompile APK binaries into Smali assembly using multi-threaded \texttt{Apktool} extraction.
     \item \textbf{FR-15 (Instruction Streaming Scanner):} The fallback engine shall scan Smali files line-by-line using multiprocessing regular expressions to identify SuSi-classified Sources and Sinks with linear $\mathcal{O}(N)$ memory complexity.
@@ -187,7 +187,7 @@ The functional requirements of AndroidGuard are structured across five architect
 \begin{itemize}
     \item \textbf{FR-18 (Non-Root Local VPN Tunnel):} The mobile client shall create an on-device local VPN tunnel via Android's \texttt{VpnService} without requiring device rooting, extracting DNS QNAME and TLS \texttt{ClientHello} SNI metadata while routing QUIC (\texttt{UDP:443}) and IPv6 fallback traffic cleanly onto IPv4 TCP.
     \item \textbf{FR-19 (Per-App VPN Package Routing):} The VPN shall isolate outbound traffic strictly to the audited target package using Android's \texttt{VpnService.Builder.addAllowedApplication(packageName)}, excluding unrelated operating system and background app noise.
-    \item \textbf{FR-20 (Multi-Feed Tracker & Threat Matching):} The system shall match outbound destination domains against bundled multi-source threat catalogs (Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, dynamic DNS suffixes, exfiltration webhook bins, and mobile ad SDK seeds) and correlate hits conservatively with filtered static privacy-to-network paths.
+    \item \textbf{FR-20 (Multi-Feed Tracker \& Threat Matching):} The system shall match outbound destination domains against bundled multi-source threat catalogs (Disconnect.me, EasyPrivacy, Abuse.ch URLhaus, dynamic DNS suffixes, exfiltration webhook bins, and mobile ad SDK seeds) and correlate hits conservatively with filtered static privacy-to-network paths.
     \item \textbf{FR-21 (Cleartext HTTP Leak Detection):} The system shall inspect unencrypted HTTP packet payloads to detect sensitive user data (IMEI, Android ID, location coordinates, tokens) transmitted in plaintext and report confirmed cleartext leaks separately from correlated HTTPS risks.
 \end{itemize}
 
@@ -282,7 +282,7 @@ Table~\ref{tab:traceability_matrix} presents the Requirements Traceability Matri
 \hline
 \textbf{FR-04} & Mobile Client & Background Analysis FGS & \texttt{AnalysisService.kt} & Android Integration Test \\
 \hline
-\textbf{FR-05} & Mobile Client & Vulnerability Card View & \texttt{ResultScreen.kt} & Manual UI Inspection \\
+\textbf{FR-05} & Mobile Client & Vulnerability Card View & \texttt{MainActivity.kt} & Manual UI Inspection \\
 \hline
 \textbf{FR-06} & Mobile Client & Native Canvas PDF Engine & \texttt{ReportExporter.kt} & Device Export Test \\
 \hline
@@ -294,27 +294,27 @@ Table~\ref{tab:traceability_matrix} presents the Requirements Traceability Matri
 \hline
 \textbf{FR-10} & Gateway & On-Disk JSON Cache Store & \texttt{api/main.py} & \texttt{test\_cache\_miss\_and\_check} \\
 \hline
-\textbf{FR-11} & Static Engine & FlowDroid Execution Harness & \texttt{api/main.py} & \texttt{test\_flowdroid\_harness} \\
+\textbf{FR-11} & Static Engine & FlowDroid Execution Harness & \texttt{api/main.py} & \texttt{test\_static\_coverage\_and\_tier1\_outcome} \\
 \hline
-\textbf{FR-12} & Static Engine & 30-Minute Safety Watchdog & \texttt{api/main.py} & Timeout Emulation Test \\
+\textbf{FR-12} & Static Engine & Configurable Safety Watchdog & \texttt{api/main.py} & \texttt{test\_cancel\_analysis\_endpoint} \\
 \hline
 \textbf{FR-13} & Static Engine & Automatic Failover Router & \texttt{api/main.py} & Failover Resilience Test \\
 \hline
-\textbf{FR-14} & Fallback Analyzer & Bytecode Disassembly & \texttt{smali\_extractor.py} & Extraction Benchmark Test \\
+\textbf{FR-14} & Fallback Analyzer & In-Memory DEX / Smali Extraction & \texttt{dex\_scanner.py} & \texttt{test\_dex\_scanner\_parity\_and\_skip\_packages} \\
 \hline
 \textbf{FR-15} & Fallback Analyzer & Multiprocessing Regex Stream & \texttt{scanner.py} & \texttt{test\_scanner} \\
 \hline
 \textbf{FR-16} & Fallback Analyzer & 3-Tier Proximity Linker & \texttt{linker.py} & \texttt{test\_linker\_levels} \\
 \hline
-\textbf{FR-17} & Fallback Analyzer & Axplorer Permission Mapper & \texttt{permission\_mapper.py} & \texttt{test\_downgrade\_missing\_perm} \\
+\textbf{FR-17} & Fallback Analyzer & Axplorer Permission Mapper & \texttt{permission\_mapper.py} & \texttt{test\_downgrade\_missing\_permission} \\
 \hline
-\textbf{FR-18} & Dynamic Engine & Android Local VPN Service & \texttt{LocalVpnService.kt} & VPN Connection Test \\
+\textbf{FR-18} & Dynamic Engine & Android Local VPN Service & \texttt{AndroidGuardVpnService.kt} & \texttt{testVpnPacketBuilderRoundTrip} \\
 \hline
-\textbf{FR-19} & Dynamic Engine & UID Traffic Isolation & \texttt{PacketFilter.kt} & Packet Sniffing Benchmark \\
+\textbf{FR-19} & Dynamic Engine & UID Traffic Isolation & \texttt{AndroidGuardVpnService.kt} & Live App Routing Test \\
 \hline
-\textbf{FR-20} & Dynamic Engine & Tracker Blocklist Matcher & \texttt{TrackerMatcher.kt} & Blocklist Match Test \\
+\textbf{FR-20} & Dynamic Engine & Tracker Blocklist Matcher & \texttt{ThreatIntelligenceMatcher.kt} & \texttt{testV13TokenKeywordsBrandInferenceSeedsAndHeuristics} \\
 \hline
-\textbf{FR-21} & Dynamic Engine & Plaintext HTTP Inspector & \texttt{HttpInspector.kt} & HTTP Leak Detection Test \\
+\textbf{FR-21} & Dynamic Engine & Plaintext HTTP Inspector & \texttt{DynamicPacketParser.kt} & \texttt{test\_plaintext\_http\_pii\_detection} \\
 \hline
 \textbf{FR-22} & Policy Module & Play Store DSS Scraper & \texttt{dss\_scraper.py} & Web Scraping Unit Test \\
 \hline

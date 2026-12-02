@@ -44,15 +44,19 @@ Table~\ref{tab:app_module_ownership} details the primary code ownership and comm
 \hline
 \textbf{Directory / Path} & \textbf{Component Scope} & \textbf{Primary Author} & \textbf{Key Files and Responsibilities} \\
 \hline
-\texttt{android\_app/} & Mobile UI \& Logic & Musab Ahmad & \texttt{MainActivity.kt}, \texttt{AppListScreen.kt}, \texttt{CryptoUtils.kt}, \texttt{ReportExporter.kt}, Compose Material 3 theme. \\
+\texttt{android\_app/} & Mobile UI, VPN \& Reporting & Musab Ahmad & \texttt{MainActivity.kt}, \texttt{AnalysisService.kt}, \texttt{AndroidGuardVpnService.kt}, \texttt{DynamicAuditManager.kt}, \texttt{DynamicPacketParser.kt}, \texttt{ThreatIntelligenceMatcher.kt}, \texttt{ReportExporter.kt}. \\
 \hline
-\texttt{api/} & REST Gateway & Musab Ahmad & \texttt{main.py}, multipart APK ingestion, SHA-256 cache queries, status polling routes. \\
+\texttt{api/} & REST Gateway, Coverage \& Dashboard & Musab Ahmad & \texttt{main.py}, \texttt{coverage.py}, \texttt{dashboard.py}, single-tenant semaphore, SHA-256 cache, \texttt{tests/test\_main.py}. \\
 \hline
-\texttt{fallback\_analyzer/} & Static Taint Fallback & Hussain Anees & \texttt{analyzer.py}, \texttt{scanner.py}, \texttt{linker.py}, \texttt{permission\_mapper.py}, \texttt{susi\_loader.py}. \\
+\texttt{fallback\_analyzer/} & Static Taint Fallback & Hussain Anees & \texttt{cli.py}, \texttt{dex\_scanner.py}, \texttt{scanner.py}, \texttt{linker.py}, \texttt{permission\_mapper.py}, \texttt{susi\_loader.py}, \texttt{manifest.py}, \texttt{scorer.py}. \\
 \hline
-\texttt{POC/} & Early Benchmarks & Hussain Anees & FlowDroid JVM wrapper, initial timeout test harness, benchmark validation. \\
+\texttt{dynamic\_auditor/} & Python Parity \& Matchers & Joint (Musab/Hussain) & \texttt{first\_party.py}, \texttt{packet\_parser.py}, \texttt{threat\_matcher.py}, \texttt{tests/} (23 unit/parity tests). \\
 \hline
-\texttt{.github/workflows/} & CI/CD Pipelines & Joint (Musab/Hussain) & \texttt{python-ci.yml}, automated multi-version Python test runner matrix. \\
+\texttt{scripts/} & Threat Feeds \& Benchmarks & Joint (Musab/Hussain) & \texttt{fetch\_threat\_datasets.py}, \texttt{evaluate\_ground\_truth.py}, \texttt{evaluate\_heldout.py}. \\
+\hline
+\texttt{docs/} & FYP-II Backlog \& Evidence & Joint (Musab/Hussain) & \texttt{BACKLOG\_FYP2.md}, \texttt{evidence/} (pre-\texttt{v1.2}, Round-1 CSV, Round-2 PDFs/CSV). \\
+\hline
+\texttt{.github/workflows/} \& \texttt{Dockerfile} & CI/CD Pipelines \& Container & Joint (Musab/Hussain) & \texttt{python-ci.yml} (Python 3.10--3.12, benchmark, Android JUnit/APK, GHCR, Release), \texttt{Dockerfile}. \\
 \hline
 \texttt{runs/cache/} & Persistent Cache & System Store & SHA-256 indexed JSON analysis reports for sub-second retrieval. \\
 \hline

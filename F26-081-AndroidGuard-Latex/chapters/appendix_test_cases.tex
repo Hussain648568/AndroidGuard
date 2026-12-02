@@ -7,7 +7,7 @@ This appendix provides detailed specifications and execution procedures for the 
 
 \subsection{TC-01: Installed Application Enumeration}
 \begin{itemize}
-    \item \textbf{Target Component:} Android Mobile Client (\texttt{MainActivity.kt}, \texttt{AppListScreen.kt})
+    \item \textbf{Target Component:} Android Mobile Client (\texttt{MainActivity.kt}, \texttt{MainViewModel.kt})
     \item \textbf{Preconditions:} Mobile client installed on an Android device or emulator (API 26+) with standard user applications installed.
     \item \textbf{Input / Test Data:} Physical handset containing 45 installed applications (including user apps and pre-installed system apps).
     \item \textbf{Execution Steps:}
@@ -54,7 +54,7 @@ This appendix provides detailed specifications and execution procedures for the 
 
 \subsection{TC-04: Tier-1 FlowDroid Static Taint Tracking}
 \begin{itemize}
-    \item \textbf{Target Component:} Static Analysis Harness (\texttt{run\_flowdroid.py})
+    \item \textbf{Target Component:} Static Analysis Harness (\texttt{api/main.py}, \texttt{api/coverage.py})
     \item \textbf{Preconditions:} OpenJDK 17 installed; Android platform JARs configured; SuSi threat catalog available.
     \item \textbf{Input / Test Data:} Synthetic benchmark application (\texttt{DirectLeak1.apk}) with known GPS location leak to HTTP output stream.
     \item \textbf{Execution Steps:}
@@ -147,7 +147,7 @@ This appendix provides detailed specifications and execution procedures for the 
 
 \subsection{TC-10: Android Foreground Service Execution Persistence}
 \begin{itemize}
-    \item \textbf{Target Component:} Mobile Background Execution (\texttt{AnalysisForegroundService.kt})
+    \item \textbf{Target Component:} Mobile Background Execution (\texttt{AnalysisService.kt})
     \item \textbf{Preconditions:} Mobile client connected to backend; physical device running Android 13 with battery optimization enabled.
     \item \textbf{Input / Test Data:} Long-running static analysis task (estimated 3-minute execution).
     \item \textbf{Execution Steps:}
@@ -188,5 +188,25 @@ This appendix provides detailed specifications and execution procedures for the 
     \item \textbf{Input / Test Data:} Enqueuing App B during active App A scan, then triggering \textit{Cancel}.
     \item \textbf{Expected Output:} App B waits in queue without aborting App A; cancelling calls \texttt{POST /api/v1/cancel/\{run\_id\}} cleanly without triggering a failure error banner.
     \item \textbf{Actual Result:} Verified via \texttt{test\_cancel\_analysis\_endpoint} (HTTP 200 \texttt{cancelled}) and coroutine \texttt{CancellationException} isolation.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-14: Hardened Brand-Token First-Party Guard (\texttt{v1.3.1-rules-frozen})}
+\begin{itemize}
+    \item \textbf{Target Component:} Rule Engine Parity (\texttt{ThreatIntelligenceMatcher.kt}, \texttt{threat\_matcher.py})
+    \item \textbf{Preconditions:} Rules frozen at \texttt{v1.3.1-rules-frozen} (\texttt{b373848}).
+    \item \textbf{Input / Test Data:} Legitimate backend domains (\texttt{indriverapp.com}, \texttt{golootlo.pk}) vs.\ adversarial spoofing lookalikes (\texttt{indrive-login.xyz}, \texttt{samsung-update.top}, \texttt{doubleclick.net} under a Google package, \texttt{example.com} under \texttt{com.example.app}).
+    \item \textbf{Expected Output:} Legitimate backends matching \texttt{token} or \texttt{token $\pm$ \{app, apps, api, cdn, cloud, mobile, services\}} resolve to \textit{First-Party (Inferred)}; lookalikes on suspicious TLDs or tracker feeds are never whitelisted.
+    \item \textbf{Actual Result:} Both \texttt{test\_brand\_token\_first\_party\_inference} (Python) and \texttt{testV13TokenKeywordsBrandInferenceSeedsAndHeuristics} (Android JUnit) plus \texttt{evaluate\_ground\_truth.py} passed 100\%.
+    \item \textbf{Status:} \textbf{Pass}
+\end{itemize}
+
+\subsection{TC-15: Server Web Dashboard \& CI/CD Verification (\texttt{api/dashboard.py})}
+\begin{itemize}
+    \item \textbf{Target Component:} FastAPI Dashboard (\texttt{GET /}, \texttt{GET /api/v1/dashboard/summary}) \& CI/CD Pipeline
+    \item \textbf{Preconditions:} Backend gateway running; \texttt{runs/cache/} populated with cached static reports.
+    \item \textbf{Input / Test Data:} HTTP requests to \texttt{/} and \texttt{/api/v1/dashboard/summary}, plus clean-machine clone build verification.
+    \item \textbf{Expected Output:} \texttt{GET /} renders HTML dashboard; summary JSON reports active \texttt{rules\_version}, Tier-1 timeout, queue count, and cached report metadata without altering static outputs.
+    \item \textbf{Actual Result:} Verified via \texttt{test\_dashboard\_home\_and\_summary} (HTTP 200) and clean-clone \texttt{pytest} (49/49) + Gradle APK build (\texttt{app-debug.apk}).
     \item \textbf{Status:} \textbf{Pass}
 \end{itemize}

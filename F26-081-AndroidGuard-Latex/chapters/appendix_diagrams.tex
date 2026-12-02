@@ -14,7 +14,7 @@ Figure~\ref{fig:app_system_architecture} displays the comprehensive multi-tier a
 \end{figure}
 
 \section{Static Analysis and Failover Sequence Flow}
-Figure~\ref{fig:app_sequence_diagram} details the full sequence interaction flow across all actors and subsystems during static analysis, highlighting the sub-second cache hit fast path, the 30-minute FlowDroid safety watchdog ceiling, the automated failover to the Smali AST Fallback Analyzer, and the Axplorer permission mapping stage.
+Figure~\ref{fig:app_sequence_diagram} details the full sequence interaction flow across all actors and subsystems during static analysis, highlighting the sub-second cache hit fast path, the configurable FlowDroid safety watchdog ceiling (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}, defaulting to 180\,s post-Mid vs.\ 30 minutes in Iteration~1), the automated failover to the Tier-2 Fallback Analyzer, and the Axplorer permission mapping stage.
 
 \begin{figure}[htbp]
     \centering
