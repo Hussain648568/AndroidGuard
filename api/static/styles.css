@@ -98,6 +98,13 @@ button.danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 4
 .drop-copy { flex: 1; min-width: 0; }
 .drop .t { font-size: 19px; font-weight: 600; }
 .drop .d { font-size: 15px; color: var(--muted); margin-top: 2px; }
+.drop-opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.opt-lbl { font-size: 14px; color: var(--muted); font-weight: 500; }
+.drop-opts select, .drop-opts input[type=number] {
+  font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+}
+.drop-opts input[type=number] { width: 96px; }
 .scan-card { margin-bottom: 24px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .scan-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; margin-bottom: 12px; }
 .scan-head .k { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }

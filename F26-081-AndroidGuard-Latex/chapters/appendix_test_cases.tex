@@ -59,7 +59,7 @@ This appendix provides detailed specifications and execution procedures for the 
     \item \textbf{Input / Test Data:} Synthetic benchmark application (\texttt{DirectLeak1.apk}) with known GPS location leak to HTTP output stream.
     \item \textbf{Execution Steps:}
     \begin{enumerate}
-        \item Launch FlowDroid harness with 15\,GB heap and 180\,s default safety timeout (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}).
+        \item Launch FlowDroid harness with 15\,GB heap and configurable safety timeout (1800\,s default via \texttt{FLOWDROID\_TIMEOUT\_SECONDS}, or per-scan override).
         \item Parse generated XML taint graph and record \texttt{tier1\_outcome = "success"}.
     \end{enumerate}
     \item \textbf{Expected Output:} FlowDroid detects exact taint path from source (\texttt{getLastKnownLocation}) to sink (\texttt{getOutputStream}) with exit code 0.
@@ -75,7 +75,7 @@ This appendix provides detailed specifications and execution procedures for the 
     \item \textbf{Execution Steps:}
     \begin{enumerate}
         \item Initiate static audit on target application.
-        \item FlowDroid encounters memory exhaustion or hits configured Tier-1 timeout (\texttt{180\,s} default).
+        \item FlowDroid encounters memory exhaustion or hits configured Tier-1 timeout (\texttt{1800\,s} default or per-scan Web UI limit).
         \item Supervisor records \texttt{tier1\_outcome} (\texttt{OOM} / \texttt{timeout}) and invokes Tier-2 Fallback.
     \end{enumerate}
     \item \textbf{Expected Output:} Supervisor automatically terminates Tier 1 and engages Tier-2 Fallback Analyzer without server crashes or client connection drops.
@@ -201,12 +201,12 @@ This appendix provides detailed specifications and execution procedures for the 
     \item \textbf{Status:} \textbf{Pass}
 \end{itemize}
 
-\subsection{TC-15: Server Web Dashboard \& CI/CD Verification (\texttt{api/dashboard.py})}
+\subsection{TC-15: Server Web UI \& CI/CD Verification (\texttt{api/static/})}
 \begin{itemize}
-    \item \textbf{Target Component:} FastAPI Dashboard (\texttt{GET /}, \texttt{GET /api/v1/dashboard/summary}) \& CI/CD Pipeline
+    \item \textbf{Target Component:} Offline Web UI (\texttt{GET /}, \texttt{GET /ui}, \texttt{GET /api/v1/status}, \texttt{GET /api/v1/scans}, \texttt{GET /api/v1/dashboard/summary}) \& CI/CD Pipeline
     \item \textbf{Preconditions:} Backend gateway running; \texttt{runs/cache/} populated with cached static reports.
-    \item \textbf{Input / Test Data:} HTTP requests to \texttt{/} and \texttt{/api/v1/dashboard/summary}, plus clean-machine clone build verification.
-    \item \textbf{Expected Output:} \texttt{GET /} renders HTML dashboard; summary JSON reports active \texttt{rules\_version}, Tier-1 timeout, queue count, and cached report metadata without altering static outputs.
-    \item \textbf{Actual Result:} Verified via \texttt{test\_dashboard\_home\_and\_summary} (HTTP 200) and clean-clone \texttt{pytest} (49/49) + Gradle APK build (\texttt{app-debug.apk}).
+    \item \textbf{Input / Test Data:} HTTP requests to \texttt{/}, \texttt{/ui}, \texttt{/api/v1/status}, \texttt{/api/v1/scans}, and \texttt{/api/v1/dashboard/summary}, plus clean-machine clone build verification.
+    \item \textbf{Expected Output:} \texttt{GET /ui} and \texttt{GET /} serve the offline light-first HTML/JS UI without external CDN requests; status/scans JSON endpoints report active \texttt{rules\_version}, Tier-1 timeout, queue count, and cached report metadata without altering static outputs.
+    \item \textbf{Actual Result:} Verified via \texttt{api/tests/test\_main.py} (11 tests including HTTP 200 checks on \texttt{/}, \texttt{/ui}, \texttt{/api/v1/status}, \texttt{/api/v1/scans}, and \texttt{/api/v1/dashboard/summary}) and 52/52 backend/domain \texttt{pytest} + 9/9 Android domain JUnit + Gradle APK build (\texttt{app-debug.apk}).
     \item \textbf{Status:} \textbf{Pass}
 \end{itemize}

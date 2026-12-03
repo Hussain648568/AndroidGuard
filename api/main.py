@@ -9,7 +9,8 @@ import subprocess
 import hashlib
 import threading
 from datetime import datetime, timezone
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException, Query
+from typing import Optional
+from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import json
@@ -173,10 +174,18 @@ def parse_flowdroid_xml(xml_path: Path, apk_path: str) -> dict:
         "findings": findings
     }
 
-def run_analysis(run_id: str, apk_path: str, sha256: str):
+def get_default_flowdroid_timeout() -> int:
+    try:
+        val = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "1800"))
+    except ValueError:
+        val = 1800
+    return max(10, min(val, 7200))
+
+
+def run_analysis(run_id: str, apk_path: str, sha256: str, flowdroid_timeout_seconds: Optional[int] = None):
     out_json = REPORTS_DIR / f"{run_id}_report.json"
     cache_json = CACHE_DIR / f"{sha256}.json"
-    flowdroid_timeout = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
+    flowdroid_timeout = int(flowdroid_timeout_seconds) if flowdroid_timeout_seconds is not None else get_default_flowdroid_timeout()
     apk_meta = extract_apk_metadata(apk_path)
 
     if run_id in cancelled_jobs:
@@ -188,8 +197,9 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
     analysis_jobs[run_id] = {
         "status": "queued",
         "tier": "queued",
-        "stage": "Waiting in single-tenant server analysis queue...",
+        "stage": f"Waiting in single-tenant server analysis queue (Tier 1 limit: {flowdroid_timeout}s)...",
         "sha256": sha256,
+        "configured_timeout_seconds": flowdroid_timeout,
         "app_label": apk_meta.get("app_label"),
         "package_name": apk_meta.get("package_name"),
     }
@@ -203,8 +213,9 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
             analysis_jobs[run_id] = {
                 "status": "running",
                 "tier": "tier1",
-                "stage": "Running Tier 1 (FlowDroid precision analysis)...",
+                "stage": f"Running Tier 1 (FlowDroid precision analysis, max {flowdroid_timeout}s)...",
                 "sha256": sha256,
+                "configured_timeout_seconds": flowdroid_timeout,
                 "app_label": apk_meta.get("app_label"),
                 "package_name": apk_meta.get("package_name"),
             }
@@ -405,9 +416,18 @@ def check_cache(sha256: str):
 
 
 @app.post("/api/v1/analyze")
-async def analyze_apk(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def analyze_apk(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    flowdroid_timeout_seconds: Optional[int] = Form(default=None),
+):
     if not file.filename.endswith(".apk"):
         raise HTTPException(status_code=400, detail="File must be an APK.")
+    if flowdroid_timeout_seconds is not None and not (10 <= flowdroid_timeout_seconds <= 7200):
+        raise HTTPException(
+            status_code=400,
+            detail="flowdroid_timeout_seconds must be between 10 and 7200 seconds.",
+        )
     
     run_id = str(uuid.uuid4())
     apk_path = UPLOADS_DIR / f"{run_id}.apk"
@@ -471,10 +491,20 @@ async def analyze_apk(background_tasks: BackgroundTasks, file: UploadFile = File
         in_progress_sha256[sha256] = run_id
 
     # Cache Miss -> Queue single-tenant background execution
-    analysis_jobs[run_id] = {"status": "queued", "sha256": sha256}
-    background_tasks.add_task(run_analysis, run_id, str(apk_path), sha256)
+    effective_timeout = flowdroid_timeout_seconds if flowdroid_timeout_seconds is not None else get_default_flowdroid_timeout()
+    analysis_jobs[run_id] = {
+        "status": "queued",
+        "sha256": sha256,
+        "configured_timeout_seconds": effective_timeout,
+    }
+    background_tasks.add_task(run_analysis, run_id, str(apk_path), sha256, flowdroid_timeout_seconds)
     
-    return {"run_id": run_id, "cached": False, "message": "Analysis started."}
+    return {
+        "run_id": run_id,
+        "cached": False,
+        "configured_timeout_seconds": effective_timeout,
+        "message": "Analysis started.",
+    }
 
 @app.get("/api/v1/status/{run_id}")
 def get_status(run_id: str):
@@ -629,7 +659,7 @@ def _format_cached_scan_row(cf: Path, rep: dict) -> dict:
 
 
 def _collect_dashboard_data(limit: int = 100) -> dict:
-    timeout_sec = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
+    timeout_sec = get_default_flowdroid_timeout()
     jobs = []
     active_count = 0
     for rid, job in reversed(list(analysis_jobs.items())):
@@ -643,6 +673,7 @@ def _collect_dashboard_data(limit: int = 100) -> dict:
             "tier": job.get("tier"),
             "engine": job.get("engine"),
             "tier1_outcome": job.get("tier1_outcome"),
+            "configured_timeout_seconds": job.get("configured_timeout_seconds"),
             "stage": job.get("stage", ""),
             "app_label": job.get("app_label"),
             "package_name": job.get("package_name"),

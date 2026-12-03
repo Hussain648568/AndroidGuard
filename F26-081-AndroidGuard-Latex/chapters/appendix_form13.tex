@@ -11,21 +11,21 @@ Table~\ref{tab:form13_disclosure} presents the completed disclosure sheet update
 \caption{Form 13 --- External Tool, Dataset, API, and GenAI Disclosure Sheet}
 \label{tab:form13_disclosure}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{|p{3cm}|p{2.8cm}|c|p{4.3cm}|p{4.3cm}|}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{3.0cm}|>{\raggedright\arraybackslash}p{2.9cm}|c|>{\raggedright\arraybackslash}p{4.6cm}|>{\raggedright\arraybackslash}p{4.6cm}|}
 \hline
 \textbf{Tool / API / Model / Dataset} & \textbf{Used In Which Part?} & \textbf{Category} & \textbf{Student Contribution Beyond Tool} & \textbf{Validation \& Risk Control} \\
 \hline
-\textbf{FlowDroid 2.15.1 \& Apktool 2.9.3} & Tier-1 static engine \& Smali disassembly & Support / Engine & Built configurable timeout watchdog, \texttt{tier1\_outcome} persistence, zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}), streaming Smali AST fallback, 3-tier linker, and Axplorer pruner. & 18 unit tests in \texttt{fallback\_analyzer/tests/}; fail-safe switch to Tier-2 on OOM/timeout. \\
+\textbf{FlowDroid 2.15.1 \& Apktool 2.9.3} & Tier-1 static engine \& Smali disassembly & Support / Engine & Built configurable timeout watchdog, \texttt{tier1\_outcome} persistence, zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}), streaming Smali AST fallback, 3-tier linker, and Axplorer pruner. & 18 unit tests in \texttt{fallback\_\allowbreak analyzer/tests/}; fail-safe switch to Tier-2 on OOM/timeout. \\
 \hline
 \textbf{SuSi \& Axplorer Datasets} & Static source/sink \& permission mapping & Support Dataset & Normalized type descriptors; pruned dead code against \texttt{AndroidManifest.xml}; filtered non-network sinks via \texttt{isNetworkSink()}. & Verified dead-code elimination via \texttt{test\_scorer.py} and real APKs (\textit{File Viewer}). \\
 \hline
-\textbf{Disconnect.me, EasyPrivacy \& URLhaus Feeds} & Dynamic threat intelligence (\texttt{threat\_intelligence.json}) & Support Dataset & Engineered ingestion script (\texttt{fetch\_threat\_datasets.py}), SDK/CDN seeds, token keywords, hardened brand-token guards (\texttt{v1.3.1}), and two-tier labeling. & Validated via 23 Python dynamic tests, 9 Kotlin JUnit tests, 27+1 synthetic rule-sanity fixtures (FP=0), 6 regressions, and Round 1/2 live audits. \\
+\textbf{Disconnect.me, EasyPrivacy \& URLhaus Feeds} & Dynamic threat intelligence (\texttt{threat\_\allowbreak intelligence.\allowbreak json}) & Support Dataset & Engineered ingestion script (\texttt{fetch\_\allowbreak threat\_\allowbreak datasets.py}), SDK/CDN seeds, token keywords, hardened brand-token guards (\texttt{v1.3.1}), and two-tier labeling. & Validated via 23 Python dynamic tests, 9 Kotlin JUnit tests, 27+1 synthetic rule-sanity fixtures (FP=0), 6 regressions, and Round 1/2 live audits. \\
 \hline
 \textbf{Android SDK (\texttt{VpnService}, \texttt{PdfDocument}, Jetpack Compose)} & On-device capture, UI \& PDF export & Support API & Engineered custom TUN-to-protected-socket UDP/TCP relay, DNS/TLS SNI/HTTP PII parser, QUIC/IPv6 fallback, and Unified A4 layout engine. & Verified on physical handsets (\textit{Bookkaru}, \textit{File Viewer}, \textit{Golootlo}, \textit{KFC Pakistan}, \textit{Voice Recorder}) and JUnit packet tests. \\
 \hline
 \textbf{FastAPI / Uvicorn / Retrofit / Docker} & Client-server gateway, Web UI \& CD & Support Framework & Designed single-tenant semaphore, SHA-256 pre-check \& deduplication, sequential scan queue, cancel API, offline light-first web UI (\texttt{/ui}, \texttt{/}), cache delete/status endpoints, and \texttt{Dockerfile}. & Tested via 11 FastAPI \texttt{TestClient} endpoint/UI tests + multi-job GitHub Actions CI/CD. \\
 \hline
-\textbf{GenAI Coding Assistants (LLM Chat/IDE Agents)} & Prototyping, boilerplate Compose/HTML/LaTeX drafting \& refactoring & Support / Core-assist & Students specified architecture, rejected overclaiming labels/entropy heuristics after live Play Store audits, frozen-tagged evaluation rounds, and verified every module manually. & 100\% code inspected and verified via 61 domain tests (52 \texttt{pytest} + 9 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split rule-sanity/regression suite, clean-machine clone build, and live UI/device testing. \\
+\textbf{GenAI Coding Assistants (LLM Chat / IDE Agents)} & Prototyping, boilerplate Compose / HTML / LaTeX drafting \& refactoring & Support / Core-assist & Students specified architecture, rejected overclaiming labels/entropy heuristics after live Play Store audits, frozen-tagged evaluation rounds, and verified every module manually. & 100\% code inspected and verified via 61 domain tests (52 \texttt{pytest} + 9 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split rule-sanity/regression suite, clean-machine clone build, and live UI/device testing. \\
 \hline
 \end{tabular}%
 }

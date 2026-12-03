@@ -120,6 +120,7 @@ The Android application is organized into modular packages:
     
     \item \textbf{\texttt{CryptoUtils.kt} --- Streaming SHA-256 Digest:}
     To prevent out-of-memory errors on memory-constrained smartphones when reading 50\,MB--100\,MB APK files, \texttt{CryptoUtils.kt} reads the binary file located at \texttt{/data/app/...} using a 64\,KB buffer:
+    {\small
     \begin{verbatim}
     fun calculateApkSha256(apkFile: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -133,6 +134,7 @@ The Android application is organized into modular packages:
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
     \end{verbatim}
+    }
 
     \item \textbf{\texttt{MainViewModel.kt} and Reactive Architecture:}
     Manages UI state using Kotlin \texttt{StateFlow} and coroutines. When an application is selected, it dispatches an asynchronous coroutine on \texttt{Dispatchers.IO} to query the cache endpoint. If uncached, it binds to \texttt{AnalysisForegroundService.kt} to upload the binary and initiate periodic polling.

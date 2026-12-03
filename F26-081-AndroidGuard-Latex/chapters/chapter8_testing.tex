@@ -135,7 +135,7 @@ Table~\ref{tab:acceptance_validation} provides the acceptance validation matrix,
 \hline
 \textbf{AC-03} & Deliver repeat audit results in under 0.5 seconds on cache hits. & Benchmarked at $<0.5$\,s (including instant 60.5\,MB \textit{Bookkaru} cache hit) skipping binary re-upload. & \textbf{Accepted} \\
 \hline
-\textbf{AC-04} & Static analysis completes with 0 crashes on large production APKs. & Benchmarked against large multi-dex APKs (YouTube, \textit{Bookkaru}); Tier-2 Fallback completed cleanly after FlowDroid 180\,s default timeout (persistent \texttt{tier1\_outcome}). & \textbf{Accepted} \\
+\textbf{AC-04} & Static analysis completes with 0 crashes on large production APKs. & Benchmarked against large multi-dex APKs (YouTube, \textit{Bookkaru}); Tier-2 Fallback completed cleanly after FlowDroid hit the configured 180\,s test timeout (persistent \texttt{tier1\_outcome}). & \textbf{Accepted} \\
 \hline
 \textbf{AC-05} & Eliminate false positives from undeclared permissions \& non-network sinks. & Verified against Axplorer pruning and \texttt{isNetworkSink()} filtering (0 false alerts on \textit{File Viewer}). & \textbf{Accepted} \\
 \hline
@@ -226,7 +226,7 @@ During the development and real-device testing of Iterations~1 and~2, nine key t
 \hline
 \textbf{DEF-03} & High network latency and mobile bandwidth exhaustion on repeat audits. & Medium & Uploading 50\,MB+ APK binaries over cellular connections for previously audited apps. & Implemented client-side SHA-256 computation and instant pre-check cache endpoint. & \textbf{Resolved} \\
 \hline
-\textbf{DEF-04} & Third-party Java PDF libraries inflated APK size and failed on Android. & Medium & Apache PDFBox and iText introduced method count overhead and DEX compilation issues. & Engineered custom on-device Canvas PDF generator using native \texttt{android.graphics.pdf.PdfDocument}. & \textbf{Resolved} \\
+\textbf{DEF-04} & Third-party Java PDF libraries inflated APK size and failed on Android. & Medium & Apache PDFBox and iText introduced method count overhead and DEX compilation issues. & Engineered custom on-device Canvas PDF generator using native \texttt{android.\allowbreak graphics.\allowbreak pdf.\allowbreak PdfDocument}. & \textbf{Resolved} \\
 \hline
 \textbf{DEF-05} & False exfiltration alerts on benign CDNs and internal UI calls (\textit{File Viewer}). & High & Raw \texttt{Intent.setAction}/\texttt{Log.d} sinks and benign \texttt{Content} CDNs (\texttt{fonts.gstatic.com}) promoted to alerts. & Added \texttt{isNetworkSink()} filtering, benign CDN exclusion, and split \textit{Confirmed} vs.\ \textit{Correlated} labels. & \textbf{Resolved} \\
 \hline

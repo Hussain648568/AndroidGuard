@@ -89,7 +89,7 @@ To verify the frozen \texttt{v1.3.1-rules-frozen} mobile client end-to-end again
 \end{figure}
 
 \section{Local Server Web UI (\texttt{api/static/})}
-To complement the mobile client and REST Swagger docs (\texttt{/docs}), the FastAPI gateway serves a light-first, projector-readable offline web UI at \texttt{/ui} and \texttt{/} using plain HTML, CSS, and vanilla JavaScript (no CDN or external fonts/scripts). Backed by \texttt{GET /api/v1/status}, \texttt{GET /api/v1/scans}, \texttt{GET /api/v1/scans/\{sha256\}}, \texttt{DELETE /api/v1/cache/\{sha256\}}, and \texttt{GET /api/v1/dashboard/summary}, the UI displays a LAN-only no-auth warning banner, live server/Python/Java/\texttt{runs/} status, drag-and-drop APK upload with Tier-1/Tier-2/cache-hit progress, a searchable saved-scans table with app label/package extraction and plain-English Tier-1 outcomes, and a slide-over report drawer with \texttt{source -> sink} findings, JSON download, and confirmed cache deletion (Figures~\ref{fig:ui_dashboard_status}--\ref{fig:ui_upload_progress}).
+To complement the mobile client and REST Swagger docs (\texttt{/docs}), the FastAPI gateway serves a light-first, projector-readable offline web UI at \texttt{/ui} and \texttt{/} using plain HTML, CSS, and vanilla JavaScript (no CDN or external fonts/scripts). Backed by \texttt{GET /api/v1/status}, \texttt{GET /api/v1/scans}, \texttt{GET /api/v1/scans/\{sha256\}}, \texttt{DELETE /api/v1/cache/\{sha256\}}, and \texttt{GET /api/v1/dashboard/summary}, the UI displays a LAN-only no-auth warning banner, live server/Python/Java/\texttt{runs/} status, drag-and-drop APK upload with a configurable per-scan Tier-1 timeout selector (\texttt{1800\,s} default or \texttt{600\,s}/\texttt{180\,s}/\texttt{60\,s}/custom override via \texttt{flowdroid\_timeout\_seconds}) and live Tier-1/Tier-2/cache-hit progress synchronization, a searchable saved-scans table with app label/package extraction and plain-English Tier-1 outcomes, and a slide-over report drawer with \texttt{source -> sink} findings, JSON download, and confirmed cache deletion (Figures~\ref{fig:ui_dashboard_status}--\ref{fig:ui_upload_progress}).
 
 \begin{figure}[htbp]
     \centering
@@ -126,7 +126,7 @@ Table~\ref{tab:post_mid_changes} summarizes every concrete architectural, algori
 \hline
 \textbf{Area} & \textbf{Mid-FYP-I Baseline (Iteration 1)} & \textbf{Final FYP-I State (Post-Mid Refinements + Iteration 2)} \\
 \hline
-\textbf{Tier-1 \& Tier-2 Static} & 30-min (1800\,s) FlowDroid ceiling; \texttt{Apktool} Smali extraction on fallback. & Configurable \texttt{FLOWDROID\_TIMEOUT\_SECONDS} (180\,s testing override); zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}); \texttt{tier1\_outcome}, \texttt{static\_coverage}, and \texttt{static\_sources\_by\_category} telemetry. \\
+\textbf{Tier-1 \& Tier-2 Static} & Fixed 30-min (1800\,s) FlowDroid ceiling; \texttt{Apktool} Smali extraction on fallback. & Configurable \texttt{FLOWDROID\_TIMEOUT\_SECONDS} (1800\,s default, plus per-scan Web UI presets); zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}); \texttt{tier1\_outcome}, \texttt{static\_coverage}, and \texttt{static\_sources\_by\_category} telemetry. \\
 \hline
 \textbf{Dynamic Capture} & Planned for FYP-I Final; not yet integrated. & Non-root per-app \texttt{VpnService} (\texttt{addAllowedApplication}); active QUIC (\texttt{UDP:443}) \& IPv6 fallback to IPv4; DNS, TLS SNI, HTTP PII, and raw IP extraction. \\
 \hline

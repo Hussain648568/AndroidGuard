@@ -13,7 +13,7 @@
 AndroidGuard is a non-root client-server mobile privacy auditing platform designed to inspect Play Store Android applications without APK tampering, root access, or TLS MITM certificates:
 
 1. **Android Client (`android_app/`):** Built with Kotlin & Jetpack Compose. Enumerates installed user apps, computes streaming SHA-256 hashes, queues static scans against the backend, operates an isolated per-app local `VpnService`, correlates runtime destinations against static code paths, and exports A4 PDF dossiers.
-2. **Analysis Server (`api/` + `fallback_analyzer/`):** FastAPI backend with a built-in minimal status dashboard (`GET /`), a single-tenant scan queue, Tier-1 FlowDroid precision taint analysis (`180s` default `FLOWDROID_TIMEOUT_SECONDS`), automatic Tier-2 Fallback analysis, persistent coverage metadata, and SHA-256 report caching.
+2. **Analysis Server (`api/` + `fallback_analyzer/`):** FastAPI backend with an offline web UI (`/ui` and `/`), a single-tenant scan queue, Tier-1 FlowDroid precision taint analysis (`1800s` default `FLOWDROID_TIMEOUT_SECONDS`, configurable per scan in the Web UI), automatic Tier-2 Fallback analysis, persistent coverage metadata, and SHA-256 report caching.
 
 ### Core Guardrails
 - **Detection Only:** Audits and reports data access and runtime traffic; does not block packets at the kernel level.
@@ -26,7 +26,7 @@ AndroidGuard is a non-root client-server mobile privacy auditing platform design
 
 | Iteration | Focus Area | Status | Key Deliverables |
 | :---: | :--- | :---: | :--- |
-| **Iteration 1** | **Static Analysis** | **Completed (FYP-I Mid)** | Dual-tier pipeline (FlowDroid 15 GB heap / `180s` default timeout + zero-disk DEX/AXML & Smali Fallback), SuSi + Axplorer dead-code pruning, SHA-256 pre-check cache (`<0.5s`), persistent `tier1_outcome` (`success`, `timeout Ns`, `OOM`, `crash`), and `static_sources_by_category` counts. |
+| **Iteration 1** | **Static Analysis** | **Completed (FYP-I Mid)** | Dual-tier pipeline (FlowDroid 15 GB heap / `1800s` default timeout + zero-disk DEX/AXML & Smali Fallback), SuSi + Axplorer dead-code pruning, SHA-256 pre-check cache (`<0.5s`), persistent `tier1_outcome` (`success`, `timeout Ns`, `OOM`, `crash`), and `static_sources_by_category` counts. |
 | **Iteration 2** | **Dynamic Network Auditing & Hybrid Correlation** | **Completed (FYP-I Final)** | Non-root `VpnService` (`addAllowedApplication`), QUIC `UDP:443` drop + IPv6 blackhole forcing IPv4 TCP fallback, DNS/TLS SNI/HTTP PII parsing, Disconnect.me + EasyPrivacy + URLhaus + DDNS/webhook + CDN/SDK catalog, reverse-DNS & hardened brand-token first-party inference, `correlatedRisk` source sensitivity (`HIGH`/`MEDIUM`/`LOW`), 1:1 metrics, unified A4 PDF dossiers, and server dashboard. |
 | **Iteration 3** | **Policy Scraping** | **Planned (FYP-II Mid)** | Automated extraction of Google Play Store Data Safety Section (DSS), developer website domain, and external privacy policy URLs. See [`docs/BACKLOG_FYP2.md`](docs/BACKLOG_FYP2.md). |
 | **Iteration 4** | **LLM Compliance Mapping** | **Planned (FYP-II Final)** | Cross-checking observed static/dynamic data flows against scraped DSS and privacy policy disclosures. See [`docs/BACKLOG_FYP2.md`](docs/BACKLOG_FYP2.md). |
@@ -97,11 +97,11 @@ uvicorn api.main:app --host 0.0.0.0 --port 8080
 ```
 - **Local Web UI:** Open `http://127.0.0.1:8080/ui` (or `http://127.0.0.1:8080/`). Offline plain HTML/CSS/vanilla JS (light-first projector-readable theme with Dark/Light toggle):
   - **Status & Environment:** Live queue status, `rules_version`, `FLOWDROID_TIMEOUT_SECONDS`, saved Tier-1/Tier-2 counts, `runs/` disk path & usage, Python/Java availability.
-  - **Upload & Progress:** Drag-and-drop or pick an `.apk` (`POST /api/v1/analyze`) to track Tier 1 / Tier 2 fallback / cache hit and final Tier-1 outcome.
+  - **Upload & Progress:** Drag-and-drop or pick an `.apk` (`POST /api/v1/analyze`) with an optional **Tier 1 time limit** selector (`1800s` default / `600s` / `180s` / `60s` / custom `10–7200s`) to track Tier 1 / Tier 2 fallback / cache hit and final Tier-1 outcome (including scans launched from the phone).
   - **Saved Scans & Report Drawer:** Searchable table with app label/package, plain-English Tier-1 outcomes, coverage level, `"x of y"` sensitive source paths, `source -> sink` findings list, JSON download (`GET /api/v1/scans/{sha256}?download=1`), and confirmed cache deletion (`DELETE /api/v1/cache/{sha256}`).
 - **Security Note (LAN-Only):** This server has **no authentication**. Run it only on a trusted local network / Wi-Fi, or bind locally (`--host 127.0.0.1`) with `adb reverse tcp:8080 tcp:8080`.
 - **API Docs (Swagger):** Open `http://127.0.0.1:8080/docs`.
-- **Optional Timeout Override:** Tier-1 FlowDroid currently defaults to `180` seconds (`FLOWDROID_TIMEOUT_SECONDS=180`) for rapid testing. Set `$env:FLOWDROID_TIMEOUT_SECONDS="1800"` for extended 30-minute runs.
+- **Optional Timeout Override:** Tier-1 FlowDroid defaults to `1800` seconds (30 minutes) via `FLOWDROID_TIMEOUT_SECONDS`. For quick demos, select `180 s` directly in the Web UI or set `$env:FLOWDROID_TIMEOUT_SECONDS="180"`.
 
 ### Step 3: Build & Install the Android APK
 Create `android_app/local.properties` pointing to your Android SDK if not generated by Android Studio (e.g., `sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk`), then:

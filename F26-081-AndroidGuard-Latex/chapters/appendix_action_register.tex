@@ -11,13 +11,13 @@ Table~\ref{tab:app_action_register} records the formal action register updated f
 \caption{Form 10 --- Panel Action Register (Proposal \& Mid-Evaluation Follow-Through)}
 \label{tab:app_action_register}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{|c|l|p{4.2cm}|l|c|c|p{4.5cm}|}
+\begin{tabular}{|c|l|>{\raggedright\arraybackslash}p{4.0cm}|l|c|c|>{\raggedright\arraybackslash}p{5.2cm}|}
 \hline
 \textbf{Action ID} & \textbf{Raised At} & \textbf{Required Action / Criticism} & \textbf{Owner(s)} & \textbf{Due By} & \textbf{Status} & \textbf{Evidence Link / Note} \\
 \hline
-\textbf{A1} & Proposal Defense & Improve presentation pacing, clarity, and balanced delivery. & Musab \& Hussain & Mid FYP-I & \textbf{Done} & \texttt{AndroidGuard\_Mid\_Defense\_Presentation.pptx}; equal speaking split \& timed dry-run. \\
+\textbf{A1} & Proposal Defense & Improve presentation pacing, clarity, and balanced delivery. & Musab \& Hussain & Mid FYP-I & \textbf{Done} & \texttt{AndroidGuard\_\allowbreak Mid\_Defense\_\allowbreak Presentation.pptx}; equal speaking split \& timed dry-run. \\
 \hline
-\textbf{A2} & Proposal Defense & Empirically validate the proposed solution with benchmarks and real apps. & Musab \& Hussain & Final FYP-I & \textbf{Done} & 61 domain tests (52 \texttt{pytest} + 9 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split rule-sanity \& regression suite (\texttt{evaluate\_ground\_truth.py}, 27+1 synthetic fixtures passing with TP=15, TN=12, FP=0, FN=0 + 6/6 regressions), Round-1 (106 hosts) \& Round-2 (50 hosts) real apps (\textit{Golootlo}, \textit{KFC Pakistan}, \textit{Voice Recorder}, \textit{Bookkaru}, \textit{File Viewer}). \\
+\textbf{A2} & Proposal Defense & Empirically validate the proposed solution with benchmarks and real apps. & Musab \& Hussain & Final FYP-I & \textbf{Done} & \textbf{Tests:} 61 domain tests (52 \texttt{pytest} + 9 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}). \newline \textbf{Benchmarks:} \texttt{evaluate\_\allowbreak ground\_\allowbreak truth.py} (27+1 synthetic fixtures, TP=15, TN=12, FP=0, FN=0; 6/6 regressions). \newline \textbf{Device Audits:} Round-1 (106 hosts) \& Round-2 (50 hosts: \textit{Golootlo}, \textit{KFC Pakistan}, \textit{Voice Recorder}, \textit{Bookkaru}, \textit{File Viewer}). \\
 \hline
 \textbf{A3} & Proposal Defense & Explore alternative implementation pathways for static OOM and non-root capture. & Musab \& Hussain & Mid / Final FYP-I & \textbf{Done} & Tier-2 Smali AST Fallback Analyzer (\texttt{fallback\_analyzer/}); non-root local \texttt{VpnService} with \texttt{addAllowedApplication()}. \\
 \hline

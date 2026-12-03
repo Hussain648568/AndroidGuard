@@ -48,7 +48,19 @@
   <div id="dropZone" class="card drop" tabindex="0" role="region" aria-label="Upload an APK for scanning">
     <div class="drop-copy">
       <div class="t">Scan an APK</div>
-      <div id="dropDesc" class="d">Drop an .apk here or choose a file. Tier 1 runs first; if it takes longer than 180 s, Tier 2 takes over so you always get a report.</div>
+      <div id="dropDesc" class="d">Drop an .apk here or choose a file. Tier 1 runs first; if it hits the time limit, Tier 2 takes over so you always get a report.</div>
+      <div class="drop-opts">
+        <label class="opt-lbl" for="t1TimeoutSelect">Tier 1 time limit:</label>
+        <select id="t1TimeoutSelect" aria-label="Tier 1 FlowDroid time limit">
+          <option value="" id="t1DefaultOpt">Server default (1800 s / 30 min)</option>
+          <option value="1800">1800 s (30 min &mdash; full precision)</option>
+          <option value="600">600 s (10 min)</option>
+          <option value="180">180 s (3 min &mdash; quick demo)</option>
+          <option value="60">60 s (1 min &mdash; fast fallback)</option>
+          <option value="custom">Custom seconds&hellip;</option>
+        </select>
+        <input id="t1TimeoutCustom" type="number" min="10" max="7200" step="10" value="180" placeholder="sec" aria-label="Custom Tier 1 timeout in seconds" hidden>
+      </div>
     </div>
     <input id="apkInput" type="file" accept=".apk" hidden>
     <button id="chooseBtn" class="primary" type="button">Choose APK</button>

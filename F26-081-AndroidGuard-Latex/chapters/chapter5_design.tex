@@ -128,6 +128,7 @@ The core domain model of AndroidGuard consists of eight interconnected entities:
 \subsection{On-Disk Cache Schema (\texttt{runs/cache/\{sha256\}.json})}
 Analysis findings are deterministically indexed and persisted using the target APK's SHA-256 cryptographic digest. The canonical JSON report structure is defined as follows:
 
+{\footnotesize
 \begin{verbatim}
 {
   "apk_path": "runs/uploads/4a1b...apk",
@@ -157,6 +158,7 @@ Analysis findings are deterministically indexed and persisted using the target A
   ]
 }
 \end{verbatim}
+}
 
 \subsection{Mobile Persistent Analysis History}
 The Android client maintains a persistent local catalog of previously audited applications using Android's private \texttt{SharedPreferences} and internal JSON serialization. Each history record stores the application package name, label, audit timestamp, SHA-256 digest, leak count, and local PDF dossier storage path.
@@ -199,7 +201,7 @@ Figure~\ref{fig:activity_diagram_pipeline} presents the Activity Diagram modelin
 The decision flow proceeds as follows:
 \begin{enumerate}
     \item \textbf{Cache Decision:} The pipeline checks whether the APK's SHA-256 hash exists in the server cache. On a hit, the report is returned immediately. On a miss, execution proceeds to binary upload.
-    \item \textbf{FlowDroid Execution Decision:} FlowDroid attempts taint tracking within the configured timeout ceiling (\texttt{180\,s} default post-Mid). If it completes successfully, its XML output is parsed into canonical findings. If it encounters an out-of-memory error or times out, execution records \texttt{tier1\_outcome} and automatically branches to Tier~2.
+    \item \textbf{FlowDroid Execution Decision:} FlowDroid attempts taint tracking within the configured timeout ceiling (\texttt{1800\,s} default or per-scan Web UI limit). If it completes successfully, its XML output is parsed into canonical findings. If it encounters an out-of-memory error or times out, execution records \texttt{tier1\_outcome} and automatically branches to Tier~2.
     \item \textbf{Fallback Bytecode Streaming:} The fallback engine scans DEX/manifest bytes in memory (or decompiles to Smali via \texttt{Apktool}) and matches SuSi source and sink signatures.
     \item \textbf{Axplorer Permission Decision:} For each detected source API, the engine checks whether the required permission is actively declared in \texttt{AndroidManifest.xml}. If missing, the API call is flagged as dead code and pruned from active findings.
     \item \textbf{Structural Proximity Linking:} The remaining active sources and sinks are correlated across Level~1 (same method), Level~2 (same class), and Level~3 (component/inner class) boundaries, while Level~4 cross-component associations are pruned to prevent false positives.

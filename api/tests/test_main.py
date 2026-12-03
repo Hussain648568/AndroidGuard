@@ -161,8 +161,48 @@ def test_server_status_and_ui_static_assets():
     js_res = client.get("/ui/app.js")
     assert js_res.status_code == 200
     assert "/api/v1/cache/" in js_res.text
+    assert "t1TimeoutSelect" in ui_res.text
+    assert "flowdroid_timeout_seconds" in js_res.text
     # Ensure fully offline UI (no external CDN URLs)
     assert "https://" not in ui_res.text and "https://" not in css_res.text
+
+
+def test_flowdroid_timeout_default_1800_and_per_scan_override(tmp_path, monkeypatch):
+    import api.main as api_main
+
+    monkeypatch.delenv("FLOWDROID_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setattr(api_main, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(api_main, "UPLOADS_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(api_main, "REPORTS_DIR", tmp_path / "reports")
+    api_main.CACHE_DIR.mkdir()
+    api_main.UPLOADS_DIR.mkdir()
+    api_main.REPORTS_DIR.mkdir()
+    monkeypatch.setattr(api_main, "run_analysis", lambda *args, **kwargs: None)
+
+    st = client.get("/api/v1/status").json()
+    assert st["configured_timeout_seconds"] == 1800
+
+    res_default = client.post(
+        "/api/v1/analyze",
+        files={"file": ("default_timeout.apk", b"PK\x03\x04default", "application/vnd.android.package-archive")},
+    )
+    assert res_default.status_code == 200
+    assert res_default.json()["configured_timeout_seconds"] == 1800
+
+    res_custom = client.post(
+        "/api/v1/analyze",
+        files={"file": ("custom_timeout.apk", b"PK\x03\x04custom", "application/vnd.android.package-archive")},
+        data={"flowdroid_timeout_seconds": "180"},
+    )
+    assert res_custom.status_code == 200
+    assert res_custom.json()["configured_timeout_seconds"] == 180
+
+    res_bad = client.post(
+        "/api/v1/analyze",
+        files={"file": ("bad_timeout.apk", b"PK\x03\x04bad", "application/vnd.android.package-archive")},
+        data={"flowdroid_timeout_seconds": "5"},
+    )
+    assert res_bad.status_code == 400
 
 
 def test_list_scans_and_single_report_download(tmp_path, monkeypatch):

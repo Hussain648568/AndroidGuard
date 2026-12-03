@@ -37,7 +37,7 @@ Table~\ref{tab:app_extended_fr} presents the comprehensive functional requiremen
 \hline
 \textbf{FR-11} & Static Engine & Must Have & Iteration 1 & Execute FlowDroid static taint analysis with 15\,GB JVM heap allocation. \\
 \hline
-\textbf{FR-12} & Static Engine & Must Have & Iteration 1 & Enforce configurable Tier-1 FlowDroid safety timeout (180\,s default via \texttt{FLOWDROID\_TIMEOUT\_SECONDS}) and persist \texttt{tier1\_outcome}. \\
+\textbf{FR-12} & Static Engine & Must Have & Iteration 1 & Enforce configurable Tier-1 FlowDroid safety timeout (1800\,s default via \texttt{FLOWDROID\_\allowbreak TIMEOUT\_\allowbreak SECONDS}, overridable per scan in Web UI) and persist \texttt{tier1\_outcome}. \\
 \hline
 \textbf{FR-13} & Static Engine & Must Have & Iteration 1 & Automatically trigger failover to Tier-2 Fallback Analyzer on OOM/timeout. \\
 \hline
@@ -51,7 +51,7 @@ Table~\ref{tab:app_extended_fr} presents the comprehensive functional requiremen
 \hline
 \textbf{FR-18} & Dynamic Engine & Must Have & Iteration 2 (Done) & Intercept per-app traffic via non-root \texttt{VpnService} with QUIC/IPv6 IPv4 fallback. \\
 \hline
-\textbf{FR-19} & Dynamic Engine & Must Have & Iteration 2 (Done) & Isolate outbound TUN traffic strictly via \texttt{addAllowedApplication(packageName)}. \\
+\textbf{FR-19} & Dynamic Engine & Must Have & Iteration 2 (Done) & Isolate outbound TUN traffic strictly via \texttt{addAllowedApplication(\allowbreak packageName)}. \\
 \hline
 \textbf{FR-20} & Dynamic Engine & Must Have & Iteration 2 (Done) & Match domains vs.\ Disconnect.me, EasyPrivacy, URLhaus, DDNS, webhook bins \& ad SDKs. \\
 \hline

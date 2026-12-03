@@ -70,7 +70,7 @@ The technical responsibilities between the two team members are partitioned acro
         \item Development of the on-device 64\,KB streaming SHA-256 hash calculator (\texttt{CryptoUtils.kt}).
         \item Development of the Android Foreground Service (\texttt{AnalysisService.kt}) and sequential static scan queue.
         \item Development of the non-root local VPN tunnel (\texttt{AndroidGuardVpnService.kt}), packet parser, and Unified PDF exporter (\texttt{ReportExporter.kt}).
-        \item Implementation of the backend REST gateway, SHA-256 caching store, coverage module, and web dashboard (\texttt{api/main.py}, \texttt{api/coverage.py}, \texttt{api/dashboard.py}).
+        \item Implementation of the backend REST gateway, SHA-256 caching store, coverage module, and offline web UI (\texttt{api/main.py}, \texttt{api/coverage.py}, \texttt{api/static/}).
     \end{itemize}
     \item \textbf{Hussain Anees (Lead Static Analysis \& Reverse Engineering Engineer):}
     \begin{itemize}
@@ -213,7 +213,7 @@ Table~\ref{tab:risks_mitigation} details the primary technical risks encountered
 \hline
 \textbf{Risk Category} & \textbf{Risk Description} & \textbf{Engineering Mitigation Applied} & \textbf{Status} \\
 \hline
-\textbf{Memory Exhaustion} & FlowDroid IFDS graph solving causes JVM OOM crashes on large apps. & Enforced configurable 180\,s Tier-1 default timeout ceiling; built zero-disk DEX/AXML + Smali Fallback Analyzer with linear streaming. & \textbf{Mitigated} \\
+\textbf{Memory Exhaustion} & FlowDroid IFDS graph solving causes JVM OOM crashes on large apps. & Enforced configurable Tier-1 safety timeout (1800\,s default + Web UI override); built zero-disk DEX/AXML + Smali Fallback Analyzer with linear streaming. & \textbf{Mitigated} \\
 \hline
 \textbf{Network Latency} & Uploading 50\,MB+ APK binaries on repeat audits exhausts mobile data. & Implemented client-side SHA-256 pre-check query, returning verified reports in $<0.5$\,s. & \textbf{Mitigated} \\
 \hline

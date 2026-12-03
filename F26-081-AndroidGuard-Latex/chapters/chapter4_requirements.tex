@@ -61,7 +61,7 @@ To properly document the system requirements, the following eight core use cases
     \item \textbf{Main Success Scenario (Tier 1 Success):}
     \begin{enumerate}
         \item Backend assigns a unique \texttt{run\_id} and writes the binary to \texttt{runs/uploads/}.
-        \item Server launches FlowDroid within an isolated 15\,GB JVM harness bounded by a configurable safety timeout ceiling (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}, defaulting to 180\,s post-Mid; originally 30 minutes in Iteration~1).
+        \item Server launches FlowDroid within an isolated 15\,GB JVM harness bounded by a configurable safety timeout ceiling (\texttt{FLOWDROID\_TIMEOUT\_SECONDS}, defaulting to 1800\,s / 30\,min and overridable per scan in the Web UI).
         \item FlowDroid successfully constructs the Interprocedural Finite Distributive Subset (IFDS) taint graph and writes findings to XML.
         \item Server parses the XML findings, records \texttt{tier1\_outcome = "success"}, attaches coverage/rules metadata, and saves the result to the cache store.
     \end{enumerate}

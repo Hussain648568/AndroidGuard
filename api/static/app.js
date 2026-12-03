@@ -6,6 +6,8 @@ let activeReportFull = null;
 let showAllFindings = false;
 let currentUploadPoll = null;
 let currentRunId = null;
+let trackingExternalRun = false;
+let currentRunPollErrors = 0;
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -275,14 +277,62 @@ function showScanCard({ title, sub, badgeText, badgeClass, stage, indeterminate,
   }
 }
 
+function applyCompletedJobToCard(job, fallbackLabel) {
+  const title = job.app_label || fallbackLabel || $("#scanTitle").textContent || "Scan";
+  const sub = job.package_name || (job.sha256 ? `sha256 ${job.sha256.slice(0, 12)}` : $("#scanSub").textContent);
+
+  if (job.status === "success") {
+    const t1 = formatTier1Outcome(job.tier1_outcome || (job.engine === "FlowDroid" ? "success" : null));
+    const method = formatMethod(job.engine);
+    const foundRow = scansData.find((x) => x.sha256 === job.sha256);
+    showScanCard({
+      title,
+      sub,
+      badgeText: job.cached ? "Cache hit" : method,
+      badgeClass: "b-ok",
+      stage: job.cached ? "Loaded saved report instantly from SHA-256 cache." : `Scan complete (${method}; Tier 1: ${t1.text}).`,
+      indeterminate: false,
+      pct: 100,
+      canCancel: false,
+      openRow: foundRow || null,
+    });
+  } else {
+    showScanCard({
+      title,
+      sub,
+      badgeText: job.status === "cancelled" ? "Cancelled" : "Failed",
+      badgeClass: job.status === "cancelled" ? "b-old" : "b-err",
+      stage: job.error || job.stage || "Scan stopped.",
+      indeterminate: false,
+      pct: 100,
+      canCancel: false,
+    });
+  }
+}
+
+function getSelectedTimeoutSeconds() {
+  const sel = $("#t1TimeoutSelect");
+  if (!sel || !sel.value) return null;
+  if (sel.value === "custom") {
+    const num = Number($("#t1TimeoutCustom")?.value);
+    if (!Number.isFinite(num)) return NaN;
+    return Math.round(num);
+  }
+  const parsed = Number(sel.value);
+  return Number.isFinite(parsed) ? Math.round(parsed) : null;
+}
+
 function startPollingRun(runId, fallbackName) {
   currentRunId = runId;
+  trackingExternalRun = false;
+  currentRunPollErrors = 0;
   if (currentUploadPoll) clearInterval(currentUploadPoll);
 
   const pollOnce = async () => {
     try {
       const res = await fetch(`/api/v1/status/${encodeURIComponent(runId)}`);
       if (!res.ok) throw new Error(`Status HTTP ${res.status}`);
+      currentRunPollErrors = 0;
       const st = await res.json();
       const label = st.app_label || fallbackName;
       const pkg = st.package_name || (st.sha256 ? `sha256 ${st.sha256.slice(0, 12)}` : "Scanning APK");
@@ -305,37 +355,13 @@ function startPollingRun(runId, fallbackName) {
       clearInterval(currentUploadPoll);
       currentUploadPoll = null;
       await refresh();
-
-      if (st.status === "success") {
-        const t1 = formatTier1Outcome(st.tier1_outcome || (st.engine === "FlowDroid" ? "success" : null));
-        const method = formatMethod(st.engine);
-        const foundRow = scansData.find((x) => x.sha256 === st.sha256);
-        showScanCard({
-          title: label,
-          sub: pkg,
-          badgeText: st.cached ? "Cache hit" : method,
-          badgeClass: "b-ok",
-          stage: st.cached ? "Loaded saved report instantly from SHA-256 cache." : `Scan complete (${method}; Tier 1: ${t1.text}).`,
-          indeterminate: false,
-          pct: 100,
-          canCancel: false,
-          openRow: foundRow || null,
-        });
-      } else {
-        showScanCard({
-          title: label,
-          sub: pkg,
-          badgeText: st.status === "cancelled" ? "Cancelled" : "Failed",
-          badgeClass: st.status === "cancelled" ? "b-old" : "b-err",
-          stage: st.error || st.stage || "Scan stopped.",
-          indeterminate: false,
-          pct: 100,
-          canCancel: false,
-        });
-      }
+      applyCompletedJobToCard(st, label);
     } catch (e) {
-      clearInterval(currentUploadPoll);
-      currentUploadPoll = null;
+      currentRunPollErrors += 1;
+      if (currentRunPollErrors >= 5) {
+        clearInterval(currentUploadPoll);
+        currentUploadPoll = null;
+      }
     }
   };
 
@@ -359,8 +385,26 @@ function uploadApkFile(file) {
     return;
   }
 
+  const customTimeout = getSelectedTimeoutSeconds();
+  if (customTimeout !== null && (Number.isNaN(customTimeout) || customTimeout < 10 || customTimeout > 7200)) {
+    showScanCard({
+      title: file.name,
+      sub: "Invalid Tier 1 timeout",
+      badgeText: "Invalid limit",
+      badgeClass: "b-err",
+      stage: "Custom Tier 1 time limit must be between 10 and 7200 seconds.",
+      indeterminate: false,
+      pct: 100,
+      canCancel: false,
+    });
+    return;
+  }
+
   const fd = new FormData();
   fd.append("file", file);
+  if (customTimeout !== null) {
+    fd.append("flowdroid_timeout_seconds", String(customTimeout));
+  }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/api/v1/analyze");
 
@@ -462,7 +506,14 @@ async function refresh() {
 
     $("#rulesPill").innerHTML = formatRulesPill(d.rules_version);
     $("#timeoutPill").innerHTML = `Tier 1 time limit <b>${d.configured_timeout_seconds} s</b>`;
-    $("#dropDesc").textContent = `Drop an .apk here or choose a file. Tier 1 runs first; if it takes longer than ${d.configured_timeout_seconds} s, Tier 2 takes over so you always get a report.`;
+    $("#dropDesc").textContent = `Drop an .apk here or choose a file. Tier 1 runs first; if it takes longer than ${d.configured_timeout_seconds} s (or your selected limit), Tier 2 takes over so you always get a report.`;
+    const defOpt = $("#t1DefaultOpt");
+    if (defOpt) {
+      const mins = Math.round(Number(d.configured_timeout_seconds || 1800) / 60);
+      defOpt.textContent = mins >= 1
+        ? `Server default (${d.configured_timeout_seconds} s / ${mins} min)`
+        : `Server default (${d.configured_timeout_seconds} s)`;
+    }
 
     const activeJobs = (d.jobs || []).filter((j) => j.status === "queued" || j.status === "running");
     const busy = d.active_jobs_count > 0;
@@ -489,10 +540,12 @@ async function refresh() {
     scansData = Array.isArray(d.cached_reports) ? d.cached_reports : [];
     renderRows();
 
-    // If a scan was started externally (e.g., from phone) and we aren't polling a local upload yet, reflect it cleanly
+    // Sync active or recently completed runs (handles external phone scans & throttled tabs so card never freezes on Tier 1)
     if (activeJobs.length && !currentUploadPoll) {
       const aj = activeJobs[0];
       const isT2 = aj.tier === "tier2" || String(aj.stage || "").toLowerCase().includes("fallback");
+      trackingExternalRun = true;
+      currentRunId = aj.run_id;
       showScanCard({
         title: aj.app_label || `Active scan (${aj.run_id.slice(0, 8)})`,
         sub: aj.package_name || (aj.sha256 ? `sha256 ${aj.sha256.slice(0, 12)}` : ""),
@@ -502,7 +555,18 @@ async function refresh() {
         indeterminate: true,
         canCancel: true,
       });
-      currentRunId = aj.run_id;
+    } else if (!activeJobs.length && (trackingExternalRun || (!$("#scanCard").hidden && !$("#scanCancelBtn").hidden))) {
+      const finished = currentRunId ? (d.jobs || []).find((j) => j.run_id === currentRunId) : null;
+      trackingExternalRun = false;
+      if (currentUploadPoll) {
+        clearInterval(currentUploadPoll);
+        currentUploadPoll = null;
+      }
+      if (finished && finished.status && finished.status !== "queued" && finished.status !== "running") {
+        applyCompletedJobToCard(finished);
+      } else {
+        $("#scanCard").hidden = true;
+      }
     }
   } catch (e) {
     $("#statusDot").className = "dot off";
@@ -556,6 +620,12 @@ $("#scanCancelBtn").onclick = async () => {
 
 $("#scanDismissBtn").onclick = () => {
   $("#scanCard").hidden = true;
+};
+
+$("#t1TimeoutSelect").onchange = () => {
+  const isCustom = $("#t1TimeoutSelect").value === "custom";
+  $("#t1TimeoutCustom").hidden = !isCustom;
+  if (isCustom) $("#t1TimeoutCustom").focus();
 };
 
 $("#chooseBtn").onclick = () => $("#apkInput").click();
