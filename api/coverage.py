@@ -1,8 +1,53 @@
 import os
 import zipfile
+import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional
 
 RULES_VERSION = os.getenv("ANDROIDGUARD_RULES_VERSION", "v1.3.1-rules-frozen / b373848")
+_ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def extract_apk_metadata(apk_path: Optional[str]) -> Dict[str, Optional[str]]:
+    """Extracts app display label and package name directly from APK AXML/resources."""
+    result: Dict[str, Optional[str]] = {"app_label": None, "package_name": None}
+    if not apk_path or not os.path.exists(apk_path) or not zipfile.is_zipfile(apk_path):
+        return result
+    try:
+        try:
+            from loguru import logger as _loguru_logger
+            _loguru_logger.disable("androguard")
+        except Exception:
+            pass
+        from androguard.core.axml import ARSCParser, AXMLPrinter
+
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            names = set(zf.namelist())
+            if "AndroidManifest.xml" not in names:
+                return result
+            root = ET.fromstring(AXMLPrinter(zf.read("AndroidManifest.xml")).get_xml())
+            pkg = (root.attrib.get("package") or "").strip()
+            if pkg:
+                result["package_name"] = pkg
+
+            app_node = root.find("application")
+            raw_lbl = (app_node.get(_ANDROID_NS + "label") or "").strip() if app_node is not None else ""
+            if raw_lbl.startswith("@") and "resources.arsc" in names:
+                try:
+                    res_id = int(raw_lbl[1:], 16)
+                    arsc = ARSCParser(zf.read("resources.arsc"))
+                    resolved = arsc.get_resolved_res_configs(res_id) or []
+                    for _cfg, val in resolved:
+                        text = str(val).strip() if val is not None else ""
+                        if text and not text.startswith("@"):
+                            result["app_label"] = text
+                            break
+                except Exception:
+                    pass
+            elif raw_lbl:
+                result["app_label"] = raw_lbl
+    except Exception:
+        pass
+    return result
 
 
 def inspect_apk_frameworks(apk_path: Optional[str]) -> List[str]:

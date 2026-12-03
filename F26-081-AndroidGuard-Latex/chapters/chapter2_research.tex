@@ -21,19 +21,19 @@ To design an effective data leakage detection platform, the engineering team con
 \section{Existing Solutions / Products}
 Our investigation evaluated five prominent solutions spanning consumer mobile applications, academic research systems, and commercial compliance platforms:
 
-\subsection{1. DuckDuckGo App Tracking Protection}
+\subsection{DuckDuckGo App Tracking Protection}
 DuckDuckGo App Tracking Protection \cite{duckduckgo_app_tracking} is a built-in feature of the DuckDuckGo Android browser. It runs a local, on-device Virtual Private Network (VPN) service that intercepts outbound background network requests initiated by other applications installed on the phone. The tool compares outbound destination domain names against the open-source DuckDuckGo App Tracker Blocklist, which contains known tracking endpoints owned by advertising and analytics networks (such as Google, Facebook, and data brokers). When a match is detected, the VPN locally blocks network traffic to that domain.
 
-\subsection{2. TrackControl}
+\subsection{TrackControl}
 TrackControl \cite{kollnig2021before} is an academic and open-source privacy application developed by researchers at the University of Oxford. Like DuckDuckGo, TrackControl utilizes Android's local \texttt{VpnService} to intercept outbound device traffic without requiring root privileges. It matches outbound domain destinations against multiple external blocklists, including the Disconnect tracking list, the DuckDuckGo Tracker Radar, and its own internal threat database. TrackControl categorizes tracking domains into business purposes (such as analytics, profiling, and advertising) and allows users to selectively block connections.
 
-\subsection{3. Exodus Privacy}
+\subsection{Exodus Privacy}
 Exodus Privacy \cite{exodus_privacy} is an open-source Android privacy auditing platform maintained by a non-profit organization. The Exodus mobile client analyzes applications installed on the user's smartphone by inspecting their package metadata and querying a centralized database of pre-analyzed reports hosted on Exodus servers. The platform identifies the static presence of known advertising, analytics, and tracking SDK signatures embedded within the APK binary and reports all permissions declared in the application's \texttt{AndroidManifest.xml}.
 
-\subsection{4. Lumen Privacy Monitor}
+\subsection{Lumen Privacy Monitor}
 Lumen Privacy Monitor (formerly the Haystack Project) \cite{razaghpanah2018lumen} was an influential academic research application developed at UC Berkeley and IMDEA Networks. Lumen operated as an on-device local VPN that intercepted both HTTP and HTTPS network traffic. To inspect encrypted HTTPS payloads, Lumen required users to install a custom root Certificate Authority (CA) certificate on their device, enabling the application to act as a local Man-in-the-Middle (MITM) proxy. Lumen examined intercepted payloads to identify transmitted PII, such as device identifiers, location coordinates, and phone numbers.
 
-\subsection{5. AppCensus}
+\subsection{AppCensus}
 AppCensus \cite{appcensus_platform} is a commercial, cloud-based Business-to-Business (B2B) Software-as-a-Service (SaaS) platform built for mobile application developers, enterprise compliance teams, and regulatory bodies. Customers upload their APK binary or provide a Google Play Store link. AppCensus executes the application dynamically within automated cloud emulators and physical device testbeds. The platform instruments the runtime environment to track accessed permissions, captures outbound network traffic, and maps whether transmitted data conforms to developer privacy policies and statutory regulations.
 
 \section{Comparison of Existing Solutions}

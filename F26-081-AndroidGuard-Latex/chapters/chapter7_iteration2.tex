@@ -53,11 +53,69 @@ Following Round-1 held-out device testing under \texttt{v1.2-rules-frozen} (\tex
     \item \textbf{Catalog Seeds \& Rules Provenance:} Added explicit mobile attribution/ad-tech seeds (\texttt{appsflyersdk.com}, \texttt{adikteev.com}) and public JS/media CDNs (\texttt{code.jquery.com}, \texttt{cdnjs.cloudflare.com}, \texttt{unpkg.com}, \texttt{cdn.jsdelivr.net}, \texttt{ssl-images-amazon.com}, \texttt{nflxso.net}) in \texttt{threat\_intelligence.json} (v1.3.0), and embedded \texttt{rules\_version} (\texttt{v1.3.1-rules-frozen / b373848}) in every report JSON, PDF dossier header, and the app's About/Settings screen.
 \end{itemize}
 
-\section{Server Web Dashboard (\texttt{api/dashboard.py})}
-To complement the mobile client and REST Swagger docs (\texttt{/docs}), the FastAPI gateway serves a zero-dependency status and cache inspection dashboard at \texttt{GET /} backed by \texttt{GET /api/v1/dashboard/summary}. The dashboard displays live queue counts, active \texttt{rules\_version}, the configured Tier-1 FlowDroid timeout, recent jobs, and a cached-report table exposing engine type, \texttt{tier1\_outcome}, \texttt{static\_coverage}, identified sensitive path counts, and a raw JSON viewer modal.
+\section{Mobile Iteration 2 Demonstration Evidence}
+To verify the frozen \texttt{v1.3.1-rules-frozen} mobile client end-to-end against both on-device VPN telemetry and the local FlowDroid server, Figure~\ref{fig:app_v131_settings}--\ref{fig:app_v131_unified_pdf} capture the updated Android client running an interactive \textit{LeakBench} hybrid audit: server connectivity with immutable rules provenance in Settings, live VPN interception linking \texttt{webhook.site} and \texttt{eu.i.posthog.com} to static GPS taint paths, the persistent hybrid History dashboard, and the built-in \texttt{PdfPreviewDialog} rendering the Unified A4 Privacy Audit Dossier.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}[t]{0.47\textwidth}
+        \centering
+        \includegraphics[width=0.88\textwidth]{ThesisFigs/app_v131_settings.png}
+        \caption{Mobile Client (\texttt{v1.3.1-rules-frozen}): Server Status, Cache Controls \& Provenance Dialog}
+        \label{fig:app_v131_settings}
+    \end{minipage}\hfill
+    \begin{minipage}[t]{0.47\textwidth}
+        \centering
+        \includegraphics[width=0.88\textwidth]{ThesisFigs/app_v131_live_monitor.png}
+        \caption{Live VPN Telemetry Active on \textit{LeakBench}: Trackers \& Correlated Risk Links}
+        \label{fig:app_v131_live_monitor}
+    \end{minipage}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}[t]{0.47\textwidth}
+        \centering
+        \includegraphics[width=0.88\textwidth]{ThesisFigs/app_v131_history.png}
+        \caption{History Tab Showing Hybrid Audit Metrics, Cached PDFs \& Export Controls}
+        \label{fig:app_v131_history}
+    \end{minipage}\hfill
+    \begin{minipage}[t]{0.47\textwidth}
+        \centering
+        \includegraphics[width=0.88\textwidth]{ThesisFigs/app_v131_unified_pdf.png}
+        \caption{Built-in \texttt{PdfPreviewDialog} Rendering the Unified \textit{LeakBench} Audit Dossier}
+        \label{fig:app_v131_unified_pdf}
+    \end{minipage}
+\end{figure}
+
+\section{Local Server Web UI (\texttt{api/static/})}
+To complement the mobile client and REST Swagger docs (\texttt{/docs}), the FastAPI gateway serves a light-first, projector-readable offline web UI at \texttt{/ui} and \texttt{/} using plain HTML, CSS, and vanilla JavaScript (no CDN or external fonts/scripts). Backed by \texttt{GET /api/v1/status}, \texttt{GET /api/v1/scans}, \texttt{GET /api/v1/scans/\{sha256\}}, \texttt{DELETE /api/v1/cache/\{sha256\}}, and \texttt{GET /api/v1/dashboard/summary}, the UI displays a LAN-only no-auth warning banner, live server/Python/Java/\texttt{runs/} status, drag-and-drop APK upload with Tier-1/Tier-2/cache-hit progress, a searchable saved-scans table with app label/package extraction and plain-English Tier-1 outcomes, and a slide-over report drawer with \texttt{source -> sink} findings, JSON download, and confirmed cache deletion (Figures~\ref{fig:ui_dashboard_status}--\ref{fig:ui_upload_progress}).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{ThesisFigs/ui_dashboard_status.png}
+    \caption{Local Server Web UI (\texttt{/ui}): Status Cards, Runtime Paths, APK Upload Card, and Saved Scans Table}
+    \label{fig:ui_dashboard_status}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{ThesisFigs/ui_detail_panel.png}
+        \caption{Web UI Report Drawer (\textit{Golootlo})}
+        \label{fig:ui_detail_panel}
+    \end{minipage}\hfill
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{ThesisFigs/ui_upload_progress.png}
+        \caption{Active Upload \& Tier-1 Progress (\textit{LeakBench})}
+        \label{fig:ui_upload_progress}
+    \end{minipage}
+\end{figure}
 
 \section{Summary of Evolution Since the Mid-FYP-I Report}
-Table~\ref{tab:post_mid_changes} summarizes every concrete architectural, algorithmic, operational, and verification change implemented after the Mid-FYP-I evaluation through \texttt{fyp1-final}.
+Table~\ref{tab:post_mid_changes} summarizes every concrete architectural, algorithmic, operational, and verification change implemented after the Mid-FYP-I evaluation through \texttt{fyp1-final} and the Web UI update.
 
 \begin{table}[htbp]
 \centering
@@ -68,15 +126,15 @@ Table~\ref{tab:post_mid_changes} summarizes every concrete architectural, algori
 \hline
 \textbf{Area} & \textbf{Mid-FYP-I Baseline (Iteration 1)} & \textbf{Final FYP-I State (Post-Mid Refinements + Iteration 2)} \\
 \hline
-\textbf{Tier-1 \& Tier-2 Static} & 30-min (1800\,s) FlowDroid ceiling; \texttt{Apktool} Smali extraction on fallback. & Configurable 180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}; zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}); \texttt{tier1\_outcome}, \texttt{static\_coverage}, and \texttt{static\_sources\_by\_category} telemetry. \\
+\textbf{Tier-1 \& Tier-2 Static} & 30-min (1800\,s) FlowDroid ceiling; \texttt{Apktool} Smali extraction on fallback. & Configurable \texttt{FLOWDROID\_TIMEOUT\_SECONDS} (180\,s testing override); zero-disk DEX/AXML fast path (\texttt{dex\_scanner.py}); \texttt{tier1\_outcome}, \texttt{static\_coverage}, and \texttt{static\_sources\_by\_category} telemetry. \\
 \hline
 \textbf{Dynamic Capture} & Planned for FYP-I Final; not yet integrated. & Non-root per-app \texttt{VpnService} (\texttt{addAllowedApplication}); active QUIC (\texttt{UDP:443}) \& IPv6 fallback to IPv4; DNS, TLS SNI, HTTP PII, and raw IP extraction. \\
 \hline
 \textbf{Threat Feeds \& Rules} & SuSi + Axplorer static datasets only. & 4-feed catalog (Disconnect.me, EasyPrivacy, URLhaus, DDNS/webhooks/CDNs); frozen rules \texttt{v1.2} $\rightarrow$ \texttt{v1.3} $\rightarrow$ \texttt{v1.3.1-rules-frozen}; \texttt{rules\_version} provenance. \\
 \hline
-\textbf{Backend Concurrency \& UI} & Background task queue without cancel/dashboard; static-only PDFs. & Single-tenant semaphore + SHA-256 deduplication; \texttt{POST /api/v1/cancel/\{run\_id\}}; sequential client scan queue; web dashboard (\texttt{GET /}); Unified A4 PDFs + \texttt{PdfPreviewDialog}. \\
+\textbf{Backend Concurrency \& UI} & Background task queue without cancel/dashboard; static-only PDFs. & Single-tenant semaphore + SHA-256 deduplication; \texttt{POST /api/v1/cancel/\{run\_id\}}; sequential client scan queue; offline light-first web UI (\texttt{/ui}, \texttt{/}); Unified A4 PDFs + \texttt{PdfPreviewDialog}. \\
 \hline
-\textbf{Verification \& CI/CD} & 19 Python tests across Python 3.10--3.12 only. & 58 domain tests (49 \texttt{pytest} + 9 Android JUnit); 27+1 synthetic + 6 regression benchmark; Round-1 (106 hosts) \& Round-2 (50 hosts) live audits; clean-machine build; Android APK + Docker GHCR + tagged Release CI/CD. \\
+\textbf{Verification \& CI/CD} & 19 Python tests across Python 3.10--3.12 only. & 61 domain tests (52 \texttt{pytest} + 9 Android JUnit); 27+1 synthetic rule-sanity + 6 regression checks; Round-1 (106 hosts) \& Round-2 (50 hosts) live audits; clean-machine build; Android APK + Docker GHCR + tagged Release CI/CD. \\
 \hline
 \end{tabular}%
 }

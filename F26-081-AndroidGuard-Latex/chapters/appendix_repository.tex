@@ -46,7 +46,7 @@ Table~\ref{tab:app_module_ownership} details the primary code ownership and comm
 \hline
 \texttt{android\_app/} & Mobile UI, VPN \& Reporting & Musab Ahmad & \texttt{MainActivity.kt}, \texttt{AnalysisService.kt}, \texttt{AndroidGuardVpnService.kt}, \texttt{DynamicAuditManager.kt}, \texttt{DynamicPacketParser.kt}, \texttt{ThreatIntelligenceMatcher.kt}, \texttt{ReportExporter.kt}. \\
 \hline
-\texttt{api/} & REST Gateway, Coverage \& Dashboard & Musab Ahmad & \texttt{main.py}, \texttt{coverage.py}, \texttt{dashboard.py}, single-tenant semaphore, SHA-256 cache, \texttt{tests/test\_main.py}. \\
+\texttt{api/} & REST Gateway, Web UI \& Coverage & Musab Ahmad & \texttt{main.py}, \texttt{static/} (light-first offline \texttt{/ui}), \texttt{coverage.py}, semaphore, cache/delete endpoints, \texttt{tests/test\_main.py} (11 tests). \\
 \hline
 \texttt{fallback\_analyzer/} & Static Taint Fallback & Hussain Anees & \texttt{cli.py}, \texttt{dex\_scanner.py}, \texttt{scanner.py}, \texttt{linker.py}, \texttt{permission\_mapper.py}, \texttt{susi\_loader.py}, \texttt{manifest.py}, \texttt{scorer.py}. \\
 \hline

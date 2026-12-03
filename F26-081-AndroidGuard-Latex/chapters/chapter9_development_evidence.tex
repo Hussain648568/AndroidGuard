@@ -25,11 +25,11 @@ At the conclusion of the FYP-I Final milestone, both \textbf{Iteration~1} and \t
 \hline
 \textbf{Reporting Engine} & Unified/Static Canvas PDF \& Cache & Standalone Static vs.\ Unified PDFs stamped with \texttt{rules\_version}, in-app \texttt{PdfPreviewDialog}, and cache deletion. & \textbf{100\%} \\
 \hline
-\textbf{Backend Gateway} & FastAPI Daemon, Cache \& Dashboard & Single-tenant semaphore, SHA-256 deduplication, \texttt{/analyze}, \texttt{/status}, \texttt{/report}, \texttt{/cancel}, \texttt{/cache/check}, and web dashboard (\texttt{GET /}). & \textbf{100\%} \\
+\textbf{Backend Gateway} & FastAPI Daemon, Cache \& Web UI & Single-tenant semaphore, SHA-256 deduplication, \texttt{/analyze}, \texttt{/status}, \texttt{/scans}, \texttt{/cancel}, \texttt{DELETE /cache}, and offline web UI (\texttt{/ui}, \texttt{/}). & \textbf{100\%} \\
 \hline
-\textbf{Static Engine} & Tier-1 FlowDroid \& Tier-2 Fallback & 15\,GB FlowDroid harness (180\,s default \texttt{FLOWDROID\_TIMEOUT\_SECONDS}, persistent \texttt{tier1\_outcome}) + zero-disk DEX/AXML and Smali fallback. & \textbf{100\%} \\
+\textbf{Static Engine} & Tier-1 FlowDroid \& Tier-2 Fallback & 15\,GB FlowDroid harness (configurable timeout, persistent \texttt{tier1\_outcome}) + zero-disk DEX/AXML and Smali fallback. & \textbf{100\%} \\
 \hline
-\textbf{Quality Assurance} & Pytest, JUnit, Benchmark \& CI/CD & 58 domain tests (49 \texttt{pytest} + 9 JUnit), 27+1 synthetic + 6 regression benchmark, Round 1/2 live audits, Docker + Android CI/CD. & \textbf{100\%} \\
+\textbf{Quality Assurance} & Pytest, JUnit, Benchmark \& CI/CD & 61 domain tests (52 \texttt{pytest} + 9 JUnit), 27+1 synthetic rule-sanity + 6 regression checks, Round 1/2 live audits, Docker + Android CI/CD. & \textbf{100\%} \\
 \hline
 \end{tabular}%
 }
@@ -199,32 +199,7 @@ The platform utilizes verified third-party open-source components and datasets:
 \end{itemize}
 
 \section{External Tool, API, Dataset, and GenAI Disclosure (Form 13)}
-In accordance with \textbf{Form~13} (External Tool / API / GenAI Disclosure Sheet) and responsible academic ownership requirements, Table~\ref{tab:form13_disclosure} defines the exact boundary between external tools, third-party datasets, AI coding assistants, and original student engineering contributions.
-
-\begin{table}[htbp]
-\centering
-\caption{Form 13 --- External Tool, Dataset, API, and GenAI Disclosure Sheet}
-\label{tab:form13_disclosure}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{|p{3cm}|p{2.8cm}|c|p{4.3cm}|p{4.3cm}|}
-\hline
-\textbf{Tool / API / Model / Dataset} & \textbf{Used In Which Part?} & \textbf{Category} & \textbf{Student Contribution Beyond Tool} & \textbf{Validation \& Risk Control} \\
-\hline
-\textbf{FlowDroid 2.15.1 \& Apktool 2.9.3} & Tier-1 static engine \& Smali disassembly & Support / Engine & Built configurable timeout watchdog, \texttt{tier1\_outcome} persistence, zero-disk DEX/AXML fast path, streaming Smali AST fallback, 3-tier linker, and Axplorer pruner. & 18 unit tests in \texttt{fallback\_analyzer/tests/}; fail-safe switch to Tier-2 on OOM/timeout. \\
-\hline
-\textbf{SuSi \& Axplorer Datasets} & Static source/sink \& permission mapping & Support Dataset & Normalized type descriptors; pruned dead code against \texttt{AndroidManifest.xml}; filtered non-network sinks via \texttt{isNetworkSink()}. & Verified dead-code elimination via \texttt{test\_scorer.py} and real APKs (\textit{File Viewer}). \\
-\hline
-\textbf{Disconnect.me, EasyPrivacy \& URLhaus Feeds} & Dynamic threat intelligence (\texttt{threat\_intelligence.json}) & Support Dataset & Engineered ingestion script (\texttt{fetch\_threat\_datasets.py}), SDK/CDN seeds, token keywords, hardened brand-token guards (\texttt{v1.3.1}), and two-tier labeling. & Validated via 23 Python dynamic tests, 9 Kotlin JUnit tests, 27+1 synthetic cases (0\% FPR), 6 regressions, and Round 1/2 live audits. \\
-\hline
-\textbf{Android SDK (\texttt{VpnService}, \texttt{PdfDocument}, Jetpack Compose)} & On-device capture, UI \& PDF export & Support API & Engineered custom TUN-to-protected-socket UDP/TCP relay, DNS/TLS SNI/HTTP PII parser, QUIC/IPv6 fallback, and Unified A4 layout engine. & Verified on physical handsets (\textit{Bookkaru}, \textit{File Viewer}, \textit{Golootlo}, \textit{KFC Pakistan}, \textit{Voice Recorder}) and JUnit packet tests. \\
-\hline
-\textbf{FastAPI / Uvicorn / Retrofit / Docker} & Client-server gateway, dashboard \& CD & Support Framework & Designed single-tenant semaphore, SHA-256 pre-check \& deduplication, sequential scan queue, cancel API, web dashboard (\texttt{GET /}), and \texttt{Dockerfile}. & Tested via 8 FastAPI \texttt{TestClient} endpoint tests + multi-job GitHub Actions CI/CD. \\
-\hline
-\textbf{GenAI Coding Assistants (LLM Chat/IDE Agents)} & Prototyping, boilerplate Compose/LaTeX drafting \& refactoring & Support / Core-assist & Students specified architecture, rejected overclaiming labels/entropy heuristics after live Play Store audits, frozen-tagged evaluation rounds, and verified every module manually. & 100\% code inspected and verified via 58 domain tests (49 \texttt{pytest} + 9 Android domain JUnit, excl.\ \texttt{ExampleUnitTest}), split benchmark, clean-machine clone build, and physical device testing. \\
-\hline
-\end{tabular}%
-}
-\end{table}
+In accordance with \textbf{Form~13} (External Tool, API, Dataset, and GenAI Disclosure Sheet) and responsible academic ownership requirements, the complete Form~13 disclosure table---defining the exact boundary between external tools, third-party datasets, AI coding assistants, and original student contributions---is provided as \textbf{Appendix~\ref{app:form13}} (Table~\ref{tab:form13_disclosure}).
 
 \section{Risks and Mitigation}
 Table~\ref{tab:risks_mitigation} details the primary technical risks encountered and their engineering mitigations.

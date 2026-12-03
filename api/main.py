@@ -1,11 +1,17 @@
 import os
+import re
+import sys
 import uuid
+import shutil
 import asyncio
+import platform
 import subprocess
 import hashlib
 import threading
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from datetime import datetime, timezone
+from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -13,19 +19,23 @@ from api.coverage import (
     RULES_VERSION,
     assess_static_coverage,
     classify_tier1_failure,
+    extract_apk_metadata,
     summarize_static_sources_by_category,
 )
-from api.dashboard import DASHBOARD_HTML
 
 app = FastAPI(title="AndroidGuard Analysis API")
 
 BASE_DIR = Path(os.path.abspath(__file__)).parent.parent
+STATIC_DIR = Path(os.path.abspath(__file__)).parent / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR = BASE_DIR / "runs" / "uploads"
 REPORTS_DIR = BASE_DIR / "runs" / "reports"
 CACHE_DIR = BASE_DIR / "runs" / "cache"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+app.mount("/ui", StaticFiles(directory=str(STATIC_DIR), html=True), name="ui")
 
 # Status store (in-memory) & active subprocess/concurrency tracking
 analysis_jobs = {}
@@ -167,6 +177,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
     out_json = REPORTS_DIR / f"{run_id}_report.json"
     cache_json = CACHE_DIR / f"{sha256}.json"
     flowdroid_timeout = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
+    apk_meta = extract_apk_metadata(apk_path)
 
     if run_id in cancelled_jobs:
         with state_lock:
@@ -176,8 +187,11 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
 
     analysis_jobs[run_id] = {
         "status": "queued",
+        "tier": "queued",
         "stage": "Waiting in single-tenant server analysis queue...",
-        "sha256": sha256
+        "sha256": sha256,
+        "app_label": apk_meta.get("app_label"),
+        "package_name": apk_meta.get("package_name"),
     }
 
     with analysis_semaphore:
@@ -188,8 +202,11 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
             # 1. Primary Engine: FlowDroid
             analysis_jobs[run_id] = {
                 "status": "running",
-                "stage": "Running Primary Engine: FlowDroid Precision Analysis...",
-                "sha256": sha256
+                "tier": "tier1",
+                "stage": "Running Tier 1 (FlowDroid precision analysis)...",
+                "sha256": sha256,
+                "app_label": apk_meta.get("app_label"),
+                "package_name": apk_meta.get("package_name"),
             }
             flowdroid_jar = BASE_DIR / "FlowDroid-2.15.1" / "soot-infoflow-cmd" / "target" / "soot-infoflow-cmd-jar-with-dependencies.jar"
             platforms_dir = "C:/Users/musab/AppData/Local/Android/Sdk/platforms"
@@ -215,6 +232,11 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     print(f"[+] FlowDroid completed successfully for job {run_id}!")
                     report_data = parse_flowdroid_xml(out_xml, apk_path)
                     report_data["sha256"] = sha256
+                    if apk_meta.get("app_label"):
+                        report_data["app_label"] = apk_meta["app_label"]
+                    if apk_meta.get("package_name"):
+                        report_data["package_name"] = apk_meta["package_name"]
+                    report_data["scanned_at"] = datetime.now(timezone.utc).isoformat()
                     report_data.update(assess_static_coverage(
                         apk_path=apk_path,
                         engine="FlowDroid",
@@ -231,9 +253,13 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
 
                     analysis_jobs[run_id] = {
                         "status": "success",
+                        "tier": "tier1",
                         "engine": "FlowDroid",
-                        "stage": "FlowDroid Completed Successfully",
+                        "tier1_outcome": "success",
+                        "stage": "Tier 1 (FlowDroid) finished",
                         "sha256": sha256,
+                        "app_label": report_data.get("app_label"),
+                        "package_name": report_data.get("package_name"),
                         "report_path": str(out_json)
                     }
                     return
@@ -248,22 +274,24 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     print(f"[-] FlowDroid failed for job {run_id} ({err_reason}; outcome={tier1_outcome}).")
                     if process.stderr:
                         print(f"    FlowDroid stderr: {process.stderr[:300]}")
-                    analysis_jobs[run_id]["stage"] = f"FlowDroid failed ({tier1_outcome}). Switching to Fallback Analyzer..."
+                    analysis_jobs[run_id]["stage"] = f"Tier 1 ended ({tier1_outcome}). Switching to Tier 2 fallback..."
             except subprocess.TimeoutExpired:
                 tier1_outcome = f"timeout {flowdroid_timeout}s"
                 print(f"[-] FlowDroid timed out ({flowdroid_timeout}s) for job {run_id}.")
-                analysis_jobs[run_id]["stage"] = "FlowDroid timed out. Switching to Fallback Analyzer..."
+                analysis_jobs[run_id]["stage"] = f"Tier 1 timed out after {flowdroid_timeout}s. Switching to Tier 2 fallback..."
             except Exception as e:
                 detail = f"{type(e).__name__}: {str(e)[:120]}".strip(": ")
                 tier1_outcome = f"crash ({detail})"
                 print(f"[-] FlowDroid exception for job {run_id}: {e}")
-                analysis_jobs[run_id]["stage"] = f"FlowDroid error ({e}). Switching to Fallback Analyzer..."
+                analysis_jobs[run_id]["stage"] = f"Tier 1 crashed ({detail}). Switching to Tier 2 fallback..."
 
             if run_id in cancelled_jobs:
                 return
 
             # 2. Secondary Engine: Fallback Analyzer (Only runs if FlowDroid failed above)
-            analysis_jobs[run_id]["stage"] = "Running Fallback Analyzer (DEX/AXML Engine)..."
+            analysis_jobs[run_id]["tier"] = "tier2"
+            analysis_jobs[run_id]["tier1_outcome"] = tier1_outcome
+            analysis_jobs[run_id]["stage"] = "Running Tier 2 fallback (DEX/AXML engine)..."
             print(f"[*] Engaging Fallback Analyzer for job {run_id}...")
             fallback_cmd = [
                 "python", "-m", "fallback_analyzer.cli",
@@ -278,6 +306,7 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     print(f"[!] Job {run_id} cancelled during Fallback Analyzer.")
                     return
                 if process.returncode == 0 and out_json.exists():
+                    report_data = {}
                     try:
                         with open(out_json, "r", encoding="utf-8") as f:
                             report_data = json.load(f)
@@ -285,6 +314,11 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                         findings = report_data.get("findings", [])
                         report_data["engine"] = "Fallback"
                         report_data["sha256"] = sha256
+                        if apk_meta.get("app_label"):
+                            report_data["app_label"] = apk_meta["app_label"]
+                        if apk_meta.get("package_name"):
+                            report_data["package_name"] = apk_meta["package_name"]
+                        report_data["scanned_at"] = datetime.now(timezone.utc).isoformat()
                         report_data["risk_assessment"] = compute_risk_assessment(leaks_count, findings)
                         report_data.update(assess_static_coverage(
                             apk_path=apk_path,
@@ -305,9 +339,13 @@ def run_analysis(run_id: str, apk_path: str, sha256: str):
                     print(f"[+] Fallback Analyzer completed successfully for job {run_id} ({leaks_count} findings).")
                     analysis_jobs[run_id] = {
                         "status": "success",
+                        "tier": "tier2",
                         "engine": "Fallback",
-                        "stage": "Fallback Analyzer Completed Successfully",
+                        "tier1_outcome": tier1_outcome,
+                        "stage": "Tier 2 fallback completed",
                         "sha256": sha256,
+                        "app_label": report_data.get("app_label") or apk_meta.get("app_label"),
+                        "package_name": report_data.get("package_name") or apk_meta.get("package_name"),
                         "report_path": str(out_json)
                     }
                 else:
@@ -393,15 +431,24 @@ async def analyze_apk(background_tasks: BackgroundTasks, file: UploadFile = File
                 
             analysis_jobs[run_id] = {
                 "status": "success",
+                "tier": "cache",
                 "engine": cached_data.get("engine", "Cache"),
+                "tier1_outcome": cached_data.get("tier1_outcome"),
                 "stage": "Loaded from SHA-256 Cache (Instant)",
                 "cached": True,
                 "sha256": sha256,
+                "app_label": cached_data.get("app_label"),
+                "package_name": cached_data.get("package_name"),
                 "report_path": str(out_json)
             }
             return {
                 "run_id": run_id,
                 "cached": True,
+                "sha256": sha256,
+                "app_label": cached_data.get("app_label"),
+                "package_name": cached_data.get("package_name"),
+                "engine": cached_data.get("engine"),
+                "tier1_outcome": cached_data.get("tier1_outcome"),
                 "message": "Analysis loaded instantly from cache!"
             }
         except Exception:
@@ -482,13 +529,106 @@ def cancel_analysis(run_id: str):
     return {"run_id": run_id, "status": "cancelled"}
 
 
-@app.get("/", response_class=HTMLResponse)
-def dashboard_home():
-    return HTMLResponse(content=DASHBOARD_HTML)
+_JAVA_CACHE = None
 
 
-@app.get("/api/v1/dashboard/summary")
-def dashboard_summary():
+def _validate_sha256(sha256: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", sha256 or ""):
+        raise HTTPException(status_code=400, detail="Invalid SHA-256 identifier.")
+    return sha256.lower()
+
+
+def _get_runtime_env() -> dict:
+    global _JAVA_CACHE
+    if _JAVA_CACHE is None:
+        java_path = shutil.which("java")
+        java_version = None
+        if java_path:
+            try:
+                proc = subprocess.run([java_path, "-version"], capture_output=True, text=True, timeout=3)
+                line = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip().splitlines()[0]
+                java_version = line[:80]
+            except Exception:
+                java_version = "detected"
+        _JAVA_CACHE = {
+            "java_found": bool(java_path),
+            "java_path": java_path,
+            "java_version": java_version,
+        }
+    return {
+        "python_found": True,
+        "python_executable": sys.executable,
+        "python_version": platform.python_version(),
+        **_JAVA_CACHE,
+    }
+
+
+def _get_runs_disk_bytes() -> int:
+    runs_root = BASE_DIR / "runs"
+    if not runs_root.exists():
+        return 0
+    total = 0
+    for p in runs_root.rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except Exception:
+            continue
+    return total
+
+
+def _load_cached_report(cf: Path, backfill_meta: bool = True):
+    with open(cf, "r", encoding="utf-8") as f:
+        rep = json.load(f)
+    if backfill_meta and (not rep.get("app_label") or not rep.get("package_name")):
+        apk_raw = rep.get("apk_path") or ""
+        if apk_raw and os.path.exists(apk_raw):
+            meta = extract_apk_metadata(apk_raw)
+            changed = False
+            if meta.get("app_label") and not rep.get("app_label"):
+                rep["app_label"] = meta["app_label"]
+                changed = True
+            if meta.get("package_name") and not rep.get("package_name"):
+                rep["package_name"] = meta["package_name"]
+                changed = True
+            if changed:
+                try:
+                    with open(cf, "w", encoding="utf-8") as wf:
+                        json.dump(rep, wf, indent=2)
+                except Exception:
+                    pass
+    return rep
+
+
+def _format_cached_scan_row(cf: Path, rep: dict) -> dict:
+    engine = rep.get("engine", "Unknown")
+    findings_cnt = int(rep.get("definitive_leaks_count", len(rep.get("findings", []))))
+    sbc = rep.get("static_sources_by_category") or summarize_static_sources_by_category(rep.get("findings", []))
+    apk_raw = rep.get("apk_path") or ""
+    apk_name = Path(apk_raw).name if apk_raw else "-"
+    mtime_iso = datetime.fromtimestamp(cf.stat().st_mtime, tz=timezone.utc).isoformat()
+    tier1_raw = rep.get("tier1_outcome")
+    if not tier1_raw:
+        tier1_raw = "success" if str(engine).lower() == "flowdroid" else "pre-v1.2 cache"
+    return {
+        "sha256": (rep.get("sha256") or cf.stem).lower(),
+        "app_label": rep.get("app_label") or "Unnamed scan",
+        "package_name": rep.get("package_name"),
+        "apk_name": apk_name,
+        "engine": engine,
+        "tier1_outcome": tier1_raw,
+        "static_coverage": rep.get("static_coverage") or ("full" if str(engine).lower() == "flowdroid" else "tier2_heuristic"),
+        "static_coverage_reason": rep.get("static_coverage_reason") or "",
+        "identified_sources": int(sbc.get("identified_sensitive_paths", 0)),
+        "network_sink_paths": int(sbc.get("network_sink_paths", 0)),
+        "findings_count": findings_cnt,
+        "rules_version": rep.get("rules_version"),
+        "scanned_at": rep.get("scanned_at") or mtime_iso,
+        "cached": True,
+    }
+
+
+def _collect_dashboard_data(limit: int = 100) -> dict:
     timeout_sec = int(os.getenv("FLOWDROID_TIMEOUT_SECONDS", "180"))
     jobs = []
     active_count = 0
@@ -500,8 +640,12 @@ def dashboard_summary():
             "run_id": rid,
             "sha256": job.get("sha256", ""),
             "status": st,
+            "tier": job.get("tier"),
             "engine": job.get("engine"),
+            "tier1_outcome": job.get("tier1_outcome"),
             "stage": job.get("stage", ""),
+            "app_label": job.get("app_label"),
+            "package_name": job.get("package_name"),
             "cached": bool(job.get("cached", False)),
         })
 
@@ -515,35 +659,24 @@ def dashboard_summary():
     fallback_count = 0
     total_findings = 0
 
-    for cf in cached_files[:50]:
+    for cf in cached_files[:limit]:
         try:
-            with open(cf, "r", encoding="utf-8") as f:
-                rep = json.load(f)
-            engine = rep.get("engine", "Unknown")
-            if str(engine).lower() == "flowdroid":
+            rep = _load_cached_report(cf, backfill_meta=True)
+            row = _format_cached_scan_row(cf, rep)
+            if str(row["engine"]).lower() == "flowdroid":
                 flowdroid_count += 1
-            elif str(engine).lower() == "fallback":
+            elif str(row["engine"]).lower() == "fallback":
                 fallback_count += 1
-            findings_cnt = int(rep.get("definitive_leaks_count", len(rep.get("findings", []))))
-            total_findings += findings_cnt
-            sbc = rep.get("static_sources_by_category") or summarize_static_sources_by_category(rep.get("findings", []))
-            apk_raw = rep.get("apk_path") or ""
-            apk_name = Path(apk_raw).name if apk_raw else "-"
-            cached_reports.append({
-                "sha256": rep.get("sha256") or cf.stem,
-                "apk_name": apk_name,
-                "engine": engine,
-                "tier1_outcome": rep.get("tier1_outcome") or ("success" if str(engine).lower() == "flowdroid" else "pre-v1.2 cache"),
-                "static_coverage": rep.get("static_coverage") or ("full" if str(engine).lower() == "flowdroid" else "tier2_heuristic"),
-                "identified_sources": int(sbc.get("identified_sensitive_paths", 0)),
-                "network_sink_paths": int(sbc.get("network_sink_paths", 0)),
-                "findings_count": findings_cnt,
-                "rules_version": rep.get("rules_version"),
-            })
+            total_findings += row["findings_count"]
+            cached_reports.append(row)
         except Exception:
             continue
 
+    env_info = _get_runtime_env()
+    last_scan_at = cached_reports[0]["scanned_at"] if cached_reports else None
+
     return {
+        "status": "scanning" if active_count > 0 else "running",
         "rules_version": RULES_VERSION,
         "configured_timeout_seconds": timeout_sec,
         "active_jobs_count": active_count,
@@ -552,5 +685,62 @@ def dashboard_summary():
         "flowdroid_count": flowdroid_count,
         "fallback_count": fallback_count,
         "total_findings_count": total_findings,
+        "last_scan_at": last_scan_at,
+        "runs_dir": str(BASE_DIR / "runs"),
+        "disk_used_bytes": _get_runs_disk_bytes(),
+        **env_info,
         "cached_reports": cached_reports,
     }
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard_home():
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="UI assets not found")
+    return FileResponse(index_path, media_type="text/html")
+
+
+@app.get("/api/v1/status")
+def server_status():
+    data = _collect_dashboard_data(limit=100)
+    data.pop("cached_reports", None)
+    data.pop("jobs", None)
+    return data
+
+
+@app.get("/api/v1/scans")
+def list_scans():
+    data = _collect_dashboard_data(limit=200)
+    return {"scans": data["cached_reports"], "total": data["cached_count"]}
+
+
+@app.get("/api/v1/scans/{sha256}")
+def get_scan_report(sha256: str, download: bool = Query(default=False)):
+    clean_sha = _validate_sha256(sha256)
+    cache_json = CACHE_DIR / f"{clean_sha}.json"
+    if not cache_json.exists():
+        raise HTTPException(status_code=404, detail="Cached report not found")
+    rep = _load_cached_report(cache_json, backfill_meta=True)
+    if download:
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", rep.get("package_name") or clean_sha[:12])
+        return JSONResponse(
+            content=rep,
+            headers={"Content-Disposition": f'attachment; filename="androidguard_{slug}.json"'},
+        )
+    return rep
+
+
+@app.delete("/api/v1/cache/{sha256}")
+def delete_cached_report(sha256: str):
+    clean_sha = _validate_sha256(sha256)
+    cache_json = CACHE_DIR / f"{clean_sha}.json"
+    if not cache_json.exists():
+        raise HTTPException(status_code=404, detail="Cached report not found")
+    cache_json.unlink()
+    return {"deleted": True, "sha256": clean_sha}
+
+
+@app.get("/api/v1/dashboard/summary")
+def dashboard_summary():
+    return _collect_dashboard_data(limit=100)

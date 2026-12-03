@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AndroidGuard Server</title>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span id="statusDot" class="dot" title="Server is running"></span>
+    <h1>AndroidGuard Server</h1>
+    <span class="spacer"></span>
+    <span id="rulesPill" class="pill">Rules <b>...</b></span>
+    <span id="timeoutPill" class="pill">Tier 1 time limit <b>...</b></span>
+    <button id="theme" type="button">Dark / Light</button>
+    <a class="btn-link" href="/docs" target="_blank" rel="noopener">API docs</a>
+  </header>
+
+  <div class="banner">Local network only. This server has no login, so use it on a trusted Wi-Fi.</div>
+
+  <div class="grid">
+    <div class="card stat">
+      <div class="k">Server</div>
+      <div id="kServer" class="v">Running</div>
+      <div id="kServerSub" class="s">Idle, no scan in progress</div>
+    </div>
+    <div class="card stat">
+      <div class="k">Saved scans</div>
+      <div id="kSaved" class="v num">0</div>
+      <div id="kSavedSub" class="s">Tier 1: 0 &nbsp;&middot;&nbsp; Tier 2: 0</div>
+    </div>
+    <div class="card stat">
+      <div class="k">Last scan</div>
+      <div id="kLastDay" class="v">&ndash;</div>
+      <div id="kLastTime" class="s">No scans yet</div>
+    </div>
+    <div class="card stat">
+      <div class="k">Disk used</div>
+      <div id="kDisk" class="v num">0 B</div>
+      <div id="kDiskSub" class="s">runs/ folder</div>
+    </div>
+  </div>
+
+  <div id="envLine" class="small env-line">Checking Python, Java, and runs/ storage...</div>
+
+  <div id="dropZone" class="card drop" tabindex="0" role="region" aria-label="Upload an APK for scanning">
+    <div class="drop-copy">
+      <div class="t">Scan an APK</div>
+      <div id="dropDesc" class="d">Drop an .apk here or choose a file. Tier 1 runs first; if it takes longer than 180 s, Tier 2 takes over so you always get a report.</div>
+    </div>
+    <input id="apkInput" type="file" accept=".apk" hidden>
+    <button id="chooseBtn" class="primary" type="button">Choose APK</button>
+  </div>
+
+  <div id="scanCard" class="card scan-card" hidden>
+    <div class="scan-head">
+      <div>
+        <div class="k">Scanning&hellip;</div>
+        <div id="scanTitle" class="scan-title">Uploading APK</div>
+        <div id="scanSub" class="pkg">Preparing analysis</div>
+      </div>
+      <span id="scanTierBadge" class="badge b-info">Uploading</span>
+    </div>
+    <div class="progress-track" aria-hidden="true">
+      <div id="scanBar" class="progress-fill"></div>
+    </div>
+    <div class="scan-foot">
+      <span id="scanStage" class="small">Sending file to local server...</span>
+      <span class="spacer"></span>
+      <button id="scanOpenBtn" class="primary" type="button" hidden>Open report</button>
+      <button id="scanCancelBtn" class="danger" type="button" hidden>Cancel</button>
+      <button id="scanDismissBtn" type="button" hidden>Dismiss</button>
+    </div>
+  </div>
+
+  <div class="tools">
+    <h2 style="margin:0">Saved scans</h2>
+    <span class="spacer"></span>
+    <input type="search" id="q" placeholder="Search app or package" aria-label="Search app or package">
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>App</th>
+          <th class="hide-s">Scanned</th>
+          <th>Method</th>
+          <th>Tier 1 result</th>
+          <th>Coverage</th>
+          <th>Sensitive sources</th>
+          <th class="hide-s">Findings</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td colspan="7" class="empty">Loading saved scans...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="small" style="margin-top:14px">&ldquo;Sensitive sources&rdquo; = how many of the code paths that reach the network start from an identified sensitive API (location, contacts, device ID, database).</p>
+</div>
+
+<div id="backdrop" class="backdrop" hidden></div>
+<aside id="panel" aria-hidden="true" aria-labelledby="p-name">
+  <button class="x" id="close" type="button">Close</button>
+  <h3 id="p-name"></h3>
+  <div class="pkg" id="p-pkg"></div>
+
+  <div class="row">
+    <div class="lbl">What happened</div>
+    <div id="p-what"></div>
+  </div>
+  <div class="row">
+    <div class="lbl">Static coverage</div>
+    <div id="p-cov"></div>
+  </div>
+  <div class="row">
+    <div class="lbl">Sensitive sources</div>
+    <div id="p-src"></div>
+    <div id="p-cats" class="cat-pills"></div>
+  </div>
+  <div class="row">
+    <div class="lbl">Scan ID &middot; Rules</div>
+    <div class="small mono" id="p-id"></div>
+  </div>
+
+  <div class="actions">
+    <button class="primary" id="downloadBtn" type="button">Download report (JSON)</button>
+    <button class="danger" id="del" type="button">Delete saved result</button>
+  </div>
+  <p class="small" style="margin-top:14px">Deleting a saved result forces a fresh scan the next time this APK is uploaded.</p>
+
+  <div class="row findings-box">
+    <div class="lbl" id="p-findings-lbl">Findings (source &rarr; sink)</div>
+    <div id="p-findings" class="findings-list">Loading findings...</div>
+    <button id="showAllFindingsBtn" class="show-more" type="button" hidden>Show all findings</button>
+  </div>
+</aside>
+
+<script src="/ui/app.js"></script>
+</body>
+</html>

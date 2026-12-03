@@ -135,14 +135,104 @@ def test_static_sources_by_category_counts(tmp_path):
 def test_dashboard_home_and_summary():
     home_res = client.get("/")
     assert home_res.status_code == 200
-    assert "AndroidGuard Static Analysis Server" in home_res.text
+    assert "AndroidGuard Server" in home_res.text
 
     sum_res = client.get("/api/v1/dashboard/summary")
     assert sum_res.status_code == 200
     payload = sum_res.json()
     assert payload["rules_version"] == "v1.3.1-rules-frozen / b373848"
+    assert payload["status"] in ("running", "scanning")
     assert isinstance(payload["configured_timeout_seconds"], int)
+    assert isinstance(payload["disk_used_bytes"], int)
     assert isinstance(payload["jobs"], list)
     assert isinstance(payload["cached_reports"], list)
+
+
+def test_server_status_and_ui_static_assets():
+    ui_res = client.get("/ui/")
+    assert ui_res.status_code == 200
+    assert "AndroidGuard Server" in ui_res.text
+    assert "Local network only" in ui_res.text
+
+    css_res = client.get("/ui/styles.css")
+    assert css_res.status_code == 200
+    assert "--accent" in css_res.text
+
+    js_res = client.get("/ui/app.js")
+    assert js_res.status_code == 200
+    assert "/api/v1/cache/" in js_res.text
+    # Ensure fully offline UI (no external CDN URLs)
+    assert "https://" not in ui_res.text and "https://" not in css_res.text
+
+
+def test_list_scans_and_single_report_download(tmp_path, monkeypatch):
+    import api.main as api_main
+
+    monkeypatch.setattr(api_main, "CACHE_DIR", tmp_path)
+    sha = "a" * 64
+    sample_report = {
+        "sha256": sha,
+        "app_label": "Sample App",
+        "package_name": "com.example.sample",
+        "engine": "Fallback",
+        "tier1_outcome": "timeout 180s",
+        "static_coverage": "limited",
+        "static_coverage_reason": "Tier-2 Fallback; timeout 180s (timeout=180s); limited: Flutter native bundle",
+        "definitive_leaks_count": 1,
+        "rules_version": "v1.3.1-rules-frozen / b373848",
+        "findings": [
+            {
+                "source": {"target_signature": "Landroid/location/Location;->getLatitude()D", "category": "LOCATION"},
+                "sink": {"target_signature": "Ljava/io/OutputStream;->write(I)V", "category": "NETWORK"},
+                "confidence": "HIGH",
+                "link_level": "L1",
+            }
+        ],
+    }
+    (tmp_path / f"{sha}.json").write_text(json.dumps(sample_report), encoding="utf-8")
+
+    scans_res = client.get("/api/v1/scans")
+    assert scans_res.status_code == 200
+    scans_payload = scans_res.json()
+    assert scans_payload["total"] == 1
+    assert scans_payload["scans"][0]["app_label"] == "Sample App"
+    assert scans_payload["scans"][0]["package_name"] == "com.example.sample"
+    assert scans_payload["scans"][0]["identified_sources"] == 1
+    assert scans_payload["scans"][0]["network_sink_paths"] == 1
+
+    get_res = client.get(f"/api/v1/scans/{sha}")
+    assert get_res.status_code == 200
+    assert get_res.json()["package_name"] == "com.example.sample"
+
+    dl_res = client.get(f"/api/v1/scans/{sha}?download=1")
+    assert dl_res.status_code == 200
+    assert "attachment;" in dl_res.headers.get("content-disposition", "")
+
+    assert client.get("/api/v1/scans/" + "b" * 64).status_code == 404
+    assert client.get("/api/v1/scans/bad!id").status_code == 400
+
+
+def test_delete_cached_report_by_sha256_and_status(tmp_path, monkeypatch):
+    import api.main as api_main
+
+    monkeypatch.setattr(api_main, "CACHE_DIR", tmp_path)
+    sha = "c" * 64
+    (tmp_path / f"{sha}.json").write_text(json.dumps({"sha256": sha, "engine": "FlowDroid", "findings": []}), encoding="utf-8")
+
+    st_res = client.get("/api/v1/status")
+    assert st_res.status_code == 200
+    st = st_res.json()
+    assert st["python_found"] is True
+    assert "runs_dir" in st
+    assert st["cached_count"] == 1
+
+    del_res = client.delete(f"/api/v1/cache/{sha}")
+    assert del_res.status_code == 200
+    assert del_res.json() == {"deleted": True, "sha256": sha}
+    assert not (tmp_path / f"{sha}.json").exists()
+
+    assert client.delete(f"/api/v1/cache/{sha}").status_code == 404
+    assert client.get(f"/api/v1/cache/check/{sha}").json()["cached"] is False
+    assert client.delete("/api/v1/cache/not-valid!").status_code == 400
 
 
